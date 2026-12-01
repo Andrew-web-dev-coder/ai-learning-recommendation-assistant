@@ -63,3 +63,34 @@ for (const [code, name, prefix, topic, action, outcome] of [
     expect((await app.db.query('SELECT attempt_id FROM attempts')).rowCount).toBe(2);
   });
 }
+
+test('Lithuanian learner accepts a case recommendation and submits a corrected explanation', async ({ page, app }) => {
+  const { diagnostic } = app.tracks.LITHUANIAN;
+  await page.goto(diagnostic);
+
+  const misconception = 'The sentence is correct because mokykla is in the nominative case.';
+  const result = await sendAnswer(page, misconception, 201);
+  await expect(page).toHaveURL(diagnostic + '/result');
+  await expect(heading(page, 'Incorrect answer')).toBeVisible();
+  const recommendation = page.getByRole('region', { name: 'Recommended next topic' });
+  await expect(recommendation.getByText('Accusative Case', { exact: true })).toBeVisible();
+  await decision(page, 'Accept').click();
+  await expect(recommendation.getByRole('status')).toHaveText('Saved decision · Accepted');
+  expect(await savedAttempt(app.db, result.attempt_id)).toMatchObject({
+    submitted_answer: misconception,
+    is_correct: false,
+    learner_decision: 'accepted',
+  });
+
+  await page.getByRole('link', { name: 'Back to diagnostic' }).click();
+  const explanation = 'The preposition į requires the accusative case. Mokykla should be mokyklą.';
+  const revision = await sendAnswer(page, explanation, 201);
+  await expect(heading(page, 'Correct answer')).toBeVisible();
+  await expect(recommendation).toHaveCount(0);
+  expect(await savedAttempt(app.db, revision.attempt_id)).toMatchObject({
+    submitted_answer: explanation,
+    is_correct: true,
+    error_category_id: null,
+    recommendation_id: null,
+  });
+});

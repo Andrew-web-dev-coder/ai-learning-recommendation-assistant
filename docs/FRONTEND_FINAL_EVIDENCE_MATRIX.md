@@ -150,3 +150,8 @@ This section applies to the merged PR #20 baseline. The preceding tables retain 
 | **Advanced UI/UX** | **Partial** | Documented accessibility and theme evidence covers part of the direction. |
 
 **10-point path** remains conditional. The rubric calls for all minimum requirements plus 2–3 completed directions. State Management has demonstrated evidence across its list for this stack. Performance and UI/UX offer evidence for a second direction if the assessor accepts the demonstrated scope. Architecture remains partial. The recorded rubric leaves the completion threshold within each direction to interpretation.
+
+
+## Post-Stage 3 diagnostic regression
+
+The December 1, 2026 acceptance test identified a server-side Lithuanian answer classification gap after FE-10. BUG-01 adds browser coverage for a natural-language misconception, acceptance of the resulting Accusative Case recommendation, and a corrected explanation. The existing Lithuanian rejection and Python acceptance journeys remain part of the suite. See the [BUG-01 evaluation and verification](EVALUATION_REPORT.md#9-december-1-2026-diagnostic-regression-bug-01) for the baseline reproduction, coverage and new results.
