@@ -34,7 +34,7 @@ flowchart LR
 | --- | --- |
 | [React frontend](../../src/App.tsx) | Fetches courses and exercises, submits answers using demo learner ID 1, displays assessment outcomes, and sends accept or reject decisions. Uses `http://localhost:3001` as its API base URL. |
 | [Express API](../../server/index.ts) | Validates request fields, checks references and configures JSON parsing and CORS. Coordinates attempt transactions and performs a conditional update for learner decisions. |
-| [Deterministic assessment](../../server/assessment.ts) | Applies Unicode NFC normalization, lowercasing, selected punctuation replacement and whitespace normalization. Compares the result against exact correct-answer and misconception variants for exercise IDs 1 and 2. Unmatched answers are uncertain. |
+| [Deterministic assessment](../../server/assessment.ts) | Applies Unicode NFC normalization, lowercasing and whitespace normalization. Python (exercise 1) uses exact normalized variants. Lithuanian Grammar (exercise 2) recognizes supported noun-form and case claims across clauses. Unmatched or conflicting claims yield uncertainty. |
 | Recommendation selection | For an incorrect answer, uses the error category from the highest-version answer rule for the exercise (highest rule ID breaks ties). Chooses the active recommendation rule with the lowest priority number, then lowest rule ID. The stored expected answer supplies the explanation. |
 | [PostgreSQL](../../database/migrations/001_initial_schema.sql) | Stores the catalog, learners, answer rules, submitted answers, persisted recommendations and decisions. Correct attempts commit alone. Incorrect attempts and their recommendations commit together. |
 

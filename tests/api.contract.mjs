@@ -176,6 +176,41 @@ test('Live Express responses and PostgreSQL persistence', async t => {
     });
   }
 
+  await t.test('Lithuanian natural-language answers use the seeded case recommendation', async () => {
+    const exercise_id = Number(exercises.get('LITHUANIAN'));
+    for (const [submitted_answer, expected] of [
+      ['The sentence is correct because mokykla is in the nominative case.', 'incorrect'],
+      ['The preposition į requires the nominative case.', 'incorrect'],
+      ['The preposition į requires the accusative case. Mokykla should be mokyklą.', 'correct'],
+      ['Aš einu į mokykla is correct.', 'incorrect'],
+    ]) {
+      const result = await request('POST', attemptPath, 201, {
+        body: { learner_id: learnerId, exercise_id, submitted_answer },
+      });
+      assert.equal(result.assessment_status, expected, submitted_answer);
+      const { rows } = await db.query(
+        `SELECT a.submitted_answer, a.is_correct, ec.error_code, topic.topic_code
+         FROM attempts a LEFT JOIN error_categories ec USING (error_category_id)
+         LEFT JOIN recommendations r USING (attempt_id)
+         LEFT JOIN recommendation_rules rr USING (recommendation_rule_id)
+         LEFT JOIN topics topic ON topic.topic_id = rr.recommended_topic_id
+         WHERE a.attempt_id = $1`, [result.attempt_id],
+      );
+      const is_correct = expected === 'correct';
+      assert.deepEqual(rows, [{
+        submitted_answer, is_correct,
+        error_code: is_correct ? null : 'WRONG_CASE',
+        topic_code: is_correct ? null : 'ACCUSATIVE',
+      }]);
+      if (is_correct) {
+        assert.equal(result.recommendation, null);
+      } else {
+        assert.equal(result.recommendation.topic_title, 'Accusative Case');
+        assert.equal(result.recommendation.learner_decision, 'pending');
+      }
+    }
+  });
+
   await t.test('Catalog and decision paths reject invalid IDs and return 404 for valid missing IDs', async () => {
     for (const path of [topicsPath, exercisesPath, decisionPath]) {
       const isDecision = path === decisionPath;
