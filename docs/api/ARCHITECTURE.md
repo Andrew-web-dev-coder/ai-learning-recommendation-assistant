@@ -145,3 +145,7 @@ The pending condition is part of the SQL UPDATE. Under competing accept and reje
 A future LLM service could use structured learning context to draft explanations or suggest catalog topics. That design would need output validation and continued learner control. Today the classifier uses approved text variants, and recommendation selection and explanation come from database rules. The REST API makes no LLM calls.
 
 See the [API integration guide](README.md) for local setup and the [security notes](SECURITY.md) for trust boundaries.
+
+### Recommendation explanation encoding
+
+The reference SQL seed stores the explanation in `exercise_answer_rules.expected_answer`. The attempt handler reads the selected rule with node-postgres, copies its text to `recommendations.explanation`, and returns the same text through Express JSON. The result card renders that response as text. Seeds declare their UTF-8 client encoding for direct imports. Existing affected records can be corrected in place by matching the full known corrupted text in both columns. [Import and repair procedure](README.md#diagnose-and-repair-lithuanian-recommendation-text)

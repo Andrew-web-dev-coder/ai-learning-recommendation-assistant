@@ -70,6 +70,21 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
+      - name: Verify UTF-8 seed import with a Windows client encoding
+        env:
+          PGHOST: 127.0.0.1
+          PGPORT: ${{ job.services.postgres.ports[5432] }}
+          PGUSER: contract
+          PGPASSWORD: contract_ci_only
+          PGDATABASE: seed_encoding_check
+        run: |
+          createdb --maintenance-db=postgres --template=template0 --encoding=UTF8 "$PGDATABASE"
+          PGCLIENTENCODING=WIN1252 psql -X -v ON_ERROR_STOP=1 \
+            -f database/migrations/001_initial_schema.sql \
+            -f database/seeds/001_reference_data.sql
+          actual=$(PGCLIENTENCODING=UTF8 psql -X -v ON_ERROR_STOP=1 -Atc "SELECT expected_answer FROM exercise_answer_rules WHERE exercise_id = 2")
+          test "$actual" = 'The correct form is mokyklą because į requires the accusative case for direction.'
+
       - name: Verify live HTTP responses and database consistency
         env:
           CONTRACT_DB_URL: postgresql://contract:contract_ci_only@127.0.0.1:${{ job.services.postgres.ports[5432] }}/postgres

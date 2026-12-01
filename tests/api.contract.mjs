@@ -12,6 +12,7 @@ const topicsPath = '/api/courses/{courseId}/topics';
 const exercisesPath = '/api/courses/{courseId}/exercises';
 const attemptExamples = spec.paths[attemptPath].post.requestBody.content['application/json'].examples;
 const decisionExamples = spec.paths[decisionPath].patch.requestBody.content['application/json'].examples;
+const lithuanianExplanation = 'The correct form is mokyklą because į requires the accusative case for direction.';
 const maximumBigint = '9223372036854775807';
 const validators = new Map();
 
@@ -145,6 +146,11 @@ test('Live Express responses and PostgreSQL persistence', async t => {
         } else {
           assert.equal(saved.title, topic);
           assert.equal(saved.explanation, saved.expected_answer);
+          if (courseCode === 'LITHUANIAN') {
+            assert.equal(saved.expected_answer, lithuanianExplanation);
+            assert.equal(saved.explanation, lithuanianExplanation);
+            assert.equal(result.recommendation.explanation, lithuanianExplanation);
+          }
           assert.equal(saved.learner_decision, 'pending');
           assert.deepEqual(result.recommendation, {
             recommendation_id: saved.recommendation_id,
@@ -358,5 +364,39 @@ test('Live Express responses and PostgreSQL persistence', async t => {
       await request('GET', path, 400, { id: '%', media });
     }
     await request('PATCH', decisionPath, 400, { id: '%', body: { decision: 'accepted' }, media });
+  });
+
+  await t.test('Repair corrects legacy Lithuanian text and preserves attempts and decisions', async () => {
+    const rejected = recommendations.get('rejected');
+    const { attempt_id } = rejected;
+    const { recommendation_id } = rejected.recommendation;
+    const snapshot = () => db.query(
+      `SELECT to_jsonb(a) AS attempt, to_jsonb(r) - 'explanation' AS recommendation,
+              r.explanation, ar.expected_answer
+       FROM attempts a JOIN recommendations r USING (attempt_id)
+       JOIN exercise_answer_rules ar USING (answer_rule_id)
+       WHERE a.attempt_id = $1 AND r.recommendation_id = $2`, [attempt_id, recommendation_id],
+    );
+    const repair = await readFile(new URL('../database/repairs/bug-02-lithuanian-explanation.sql', import.meta.url), 'utf8');
+    const before = (await snapshot()).rows;
+    assert.equal(before[0].recommendation.learner_decision, 'rejected');
+    await db.query('BEGIN');
+    try {
+      await db.query(
+        `UPDATE exercise_answer_rules ar
+         SET expected_answer = convert_from(convert_to(ar.expected_answer, 'UTF8'), 'WIN1257')
+         FROM attempts a WHERE a.answer_rule_id = ar.answer_rule_id AND a.attempt_id = $1`, [attempt_id],
+      );
+      await db.query(
+        `UPDATE recommendations SET explanation = 'The correct form is mokyklÄ… because Ä¯ requires the accusative case for direction.'
+         WHERE recommendation_id = $1`, [recommendation_id],
+      );
+      assert.notEqual((await snapshot()).rows[0].expected_answer, lithuanianExplanation);
+      assert.deepEqual((await db.query(repair)).rows, [{ answer_rules_corrected: '1', recommendations_corrected: '1' }]);
+      assert.deepEqual((await snapshot()).rows, before);
+      assert.deepEqual((await db.query(repair)).rows, [{ answer_rules_corrected: '0', recommendations_corrected: '0' }]);
+    } finally {
+      await db.query('ROLLBACK');
+    }
   });
 });

@@ -1,5 +1,7 @@
 import { answers, check, countRequests, decision, expect, field, heading, savedAttempt, sendAnswer, test } from './fixtures.mjs';
 
+const lithuanianExplanation = 'The correct form is mokyklą because į requires the accusative case for direction.';
+
 for (const [code, name, prefix, topic, action, outcome] of [
   ['PYTHON', 'Introduction to Python', 'python', 'Type Conversion', 'Accept', 'accepted'],
   ['LITHUANIAN', 'Lithuanian Grammar', 'lithuanian', 'Accusative Case', 'Reject', 'rejected'],
@@ -37,8 +39,13 @@ for (const [code, name, prefix, topic, action, outcome] of [
     await expect(page.getByRole('definition')).toHaveText(result.error_category_id);
     const recommendation = page.getByRole('region', { name: 'Recommended next topic' });
     await expect(recommendation.getByText(topic, { exact: true })).toBeVisible();
-    expect(result.recommendation.explanation).toBeTruthy();
-    await expect(recommendation.getByText(result.recommendation.explanation, { exact: true })).toBeVisible();
+    const explanation = code === 'LITHUANIAN' ? lithuanianExplanation : result.recommendation.explanation;
+    if (code === 'LITHUANIAN') {
+      expect(result.recommendation.explanation).toBe(lithuanianExplanation);
+    } else {
+      expect(explanation).toBeTruthy();
+    }
+    await expect(recommendation.getByText(explanation, { exact: true })).toBeVisible();
     const before = await savedAttempt(app.db, result.attempt_id);
     expect(before).toMatchObject({
       exercise_id: track.exerciseId, submitted_answer: wrong, is_correct: false,
@@ -74,6 +81,7 @@ test('Lithuanian learner accepts a case recommendation and submits a corrected e
   await expect(heading(page, 'Incorrect answer')).toBeVisible();
   const recommendation = page.getByRole('region', { name: 'Recommended next topic' });
   await expect(recommendation.getByText('Accusative Case', { exact: true })).toBeVisible();
+  await expect(recommendation.getByText(lithuanianExplanation, { exact: true })).toBeVisible();
   await decision(page, 'Accept').click();
   await expect(recommendation.getByRole('status')).toHaveText('Saved decision · Accepted');
   expect(await savedAttempt(app.db, result.attempt_id)).toMatchObject({
