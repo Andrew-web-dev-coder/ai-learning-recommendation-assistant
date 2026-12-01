@@ -34,7 +34,7 @@ Use Node.js 24, npm, a local PostgreSQL server and its `psql` client. Run comman
 npm ci
 ```
 
-Create a fresh, empty PostgreSQL database accessible to a local development role. Create a local `.env` using your database settings. The repository ignores `.env`.
+For a first-time setup, create a fresh, empty PostgreSQL database with `UTF8` encoding accessible to a local development role. Create a local `.env` using your database settings. The repository ignores `.env`.
 
 ```dotenv
 DB_HOST=localhost
@@ -45,7 +45,7 @@ DB_NAME=your_local_db_name
 PORT=3001
 ```
 
-Apply the [schema](../../database/migrations/001_initial_schema.sql), [indexes](../../database/migrations/002_indexes.sql), then [reference seed](../../database/seeds/001_reference_data.sql). Replace the database name and role placeholders and stop if any command fails. `psql` can prompt for the password. The reference seed is intended to run once on an empty database.
+Apply the [schema](../../database/migrations/001_initial_schema.sql), [indexes](../../database/migrations/002_indexes.sql), then [reference seed](../../database/seeds/001_reference_data.sql). Replace the database name and role placeholders and stop if any command fails. `psql` can prompt for the password. The reference seed is intended to run once on an empty database. Use `psql -f` directly so psql receives the checked-in UTF-8 bytes. Avoid piping through PowerShell `Get-Content`, which can decode or re-encode SQL using a different code page. The seeds set the UTF-8 client encoding for their own transactions.
 
 ```sh
 psql -h localhost -p 5432 -U your_local_db_user -d your_local_db_name -v ON_ERROR_STOP=1 -f database/migrations/001_initial_schema.sql
@@ -62,6 +62,58 @@ curl -i http://localhost:3001/api/health
 ```
 
 In Windows PowerShell, use `curl.exe` for the same command or `Invoke-RestMethod` as below. To run the React demo, run `npm run dev` in a separate terminal and open `http://localhost:5173`. The frontend targets port 3001 and uses demo learner ID 1.
+
+### Diagnose and repair Lithuanian recommendation text
+
+Connect to the same host, port, role, and database as Express. Substitute your local values and allow psql to prompt for the password.
+
+```powershell
+psql -X -h localhost -p 5432 -U your_local_db_user -d your_local_db_name -v ON_ERROR_STOP=1
+```
+
+Run the following read-only checks in that session. The hex output avoids dependence on the Windows terminal's display code page. The session's current client encoding alone cannot establish what an earlier import used.
+
+```sql
+SELECT current_database();
+SHOW server_encoding;
+SHOW client_encoding;
+
+SELECT ar.answer_rule_id, ar.rule_version, e.exercise_id,
+       ar.expected_answer COLLATE "C" =
+           U&'The correct form is mokykl\0105 because \012F requires the accusative case for direction.' AS matches_expected,
+       encode(convert_to(ar.expected_answer, 'UTF8'), 'hex') AS stored_utf8_hex
+FROM exercise_answer_rules ar
+JOIN exercises e USING (exercise_id)
+JOIN topics t USING (topic_id)
+JOIN courses c USING (course_id)
+WHERE c.course_code = 'LITHUANIAN' AND t.topic_code = 'NOUN_CASES'
+ORDER BY ar.rule_version DESC, ar.answer_rule_id DESC;
+
+SELECT r.recommendation_id, r.attempt_id, a.answer_rule_id, r.learner_decision,
+       encode(convert_to(r.explanation, 'UTF8'), 'hex') AS stored_utf8_hex
+FROM recommendations r
+JOIN attempts a USING (attempt_id)
+JOIN exercises e USING (exercise_id)
+JOIN topics t USING (topic_id)
+JOIN courses c USING (course_id)
+WHERE c.course_code = 'LITHUANIAN' AND t.topic_code = 'NOUN_CASES'
+ORDER BY r.recommendation_id DESC
+LIMIT 20;
+```
+
+Correct text contains `c485` (ą) and `c4af` (į). The reproduced Windows-1252 signature is `c384e280a6` and `c384c2af`. If PostgreSQL reports `SQL_ASCII` or another unexpected server encoding, stop before repair and record the result. If the stored bytes are correct, inspect `recommendation.explanation` in the browser's Network response to `POST /api/attempts`. A correct HTTP response with incorrect terminal output points to terminal rendering. If HTTP and browser rendering differ, compare a new result with the original result, which may have retained an earlier response in the learning session.
+
+For a UTF-8 database, stop app traffic during the repair so an in-flight attempt cannot copy the old rule. Connect from the repository root as above and preview the changes with a transaction you roll back.
+
+```sql
+BEGIN;
+\i database/repairs/bug-02-lithuanian-explanation.sql
+ROLLBACK;
+```
+
+The [repair script](../../database/repairs/bug-02-lithuanian-explanation.sql) reports how many answer rules and recommendations it would update. It matches only the full seeded explanation misdecoded as Windows-1252 or Windows-1257 and scopes updates to the version 1 Lithuanian wrong-case rule and its accusative recommendations. Review both counts. If they match your findings, repeat with `COMMIT` in place of `ROLLBACK`, then rerun the read-only queries. A second repair run reports zero changes. For a different signature or unexpected counts, keep the transaction rolled back and record the hex and original import command for investigation.
+
+Start a new Lithuanian diagnostic attempt with `mokykla is correct`. On the demo database the result is at `/courses/2/exercises/2/result`. Verify that the Network response and visible recommendation both say “The correct form is mokyklą because į requires the accusative case for direction.” Accept that recommendation and reject another from a separate attempt. Then submit `Aš einu į mokyklą.` and verify that it is correct with no recommendation. Repeat the Python walkthrough to check its existing flow.
 
 ## Endpoints
 

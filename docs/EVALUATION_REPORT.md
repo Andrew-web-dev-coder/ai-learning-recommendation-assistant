@@ -128,3 +128,9 @@ Local verification on Node 24 and PostgreSQL 17 passed `npm run test` (104 tests
 The classifier covers selected sentence patterns for the seeded exercise. Unrecognized syntax, questions, conflicting claims and omitted diacritics can require clarification. These cases measure functional behavior against the approved rules within the prototype.
 
 To verify manually, follow the [local API and frontend setup](api/README.md), open `/courses/2/exercises/2` and submit each answer in the table separately. Return to the diagnostic after each result. Accept a recommendation on one incorrect attempt and reject a recommendation on another. Verify the saved decision on each result and the absence of a recommendation after the correct answer.
+
+### BUG-02 Lithuanian explanation encoding
+
+On PostgreSQL 17 with a UTF-8 database, importing the original UTF-8 reference seed with `PGCLIENTENCODING=WIN1252` stored `mokyklÄ… because Ä¯`. PostgreSQL treated the UTF-8 byte pairs as separate Windows-1252 characters at import time. A UTF-8 connection subsequently read those same corrupted characters. Repeating the import with the updated seed under the same initial client setting stored `mokyklą because į`. This reproduces the failure mechanism. Confirm the encoding signature and import procedure on the affected Windows database using the read-only checks. [Windows diagnostics and verification](api/README.md#diagnose-and-repair-lithuanian-recommendation-text)
+
+The live HTTP contract checks the exact sentence in the seeded rule, saved recommendation, and HTTP response. The repair regression checks exact Windows-1252 and Windows-1257 variants, preserves the attempt and its rejected decision, and verifies a repeat repair makes zero changes. The browser journeys assert the exact explanation and exercise both decision paths and corrected-answer submission.

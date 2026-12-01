@@ -1,6 +1,9 @@
 
 BEGIN;
 
+-- Read the checked-in UTF-8 bytes when importing this file directly with psql.
+SET LOCAL client_encoding = 'UTF8';
+
 -- 1. Courses
 INSERT INTO courses (course_code, title, description)
 VALUES

@@ -1,6 +1,9 @@
 
 BEGIN;
 
+-- Read the checked-in UTF-8 bytes when importing this file directly with psql.
+SET LOCAL client_encoding = 'UTF8';
+
 -- Python: learner submits an incorrect answer.
 INSERT INTO attempts (
     learner_id,
