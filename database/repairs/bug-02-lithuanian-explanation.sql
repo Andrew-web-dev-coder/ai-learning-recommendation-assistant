@@ -1,12 +1,15 @@
 -- Run in a transaction on a UTF-8 database. See docs/api/README.md.
-WITH canonical AS (
-    SELECT U&'The correct form is mokykl\0105 because \012F requires the accusative case for direction.' AS explanation
+WITH canonical(explanation, is_answer_rule) AS (
+    VALUES
+        (U&'The correct form is mokykl\0105 because \012F requires the accusative case for direction.', TRUE),
+        -- The demo attempt seed copied the approved snippet into recommendations.
+        (U&'The Lithuanian preposition \012F indicating direction requires the accusative case: \012F mokykl\0105.', FALSE)
 ),
 legacy AS (
-    SELECT canonical.explanation,
+    SELECT canonical.explanation, canonical.is_answer_rule,
            convert_from(convert_to(canonical.explanation, 'UTF8'), encoding) AS corrupted
     FROM canonical
-    CROSS JOIN (VALUES ('WIN1252'::name), ('WIN1257'::name)) AS encodings(encoding)
+    CROSS JOIN (VALUES ('WIN1251'::name), ('WIN1252'::name), ('WIN1257'::name)) AS encodings(encoding)
 ),
 scoped_rules AS (
     SELECT ar.answer_rule_id
@@ -26,6 +29,7 @@ fixed_rules AS (
     SET expected_answer = legacy.explanation
     FROM scoped_rules, legacy
     WHERE ar.answer_rule_id = scoped_rules.answer_rule_id
+      AND legacy.is_answer_rule
       AND ar.expected_answer COLLATE "C" = legacy.corrupted
     RETURNING ar.answer_rule_id
 ),

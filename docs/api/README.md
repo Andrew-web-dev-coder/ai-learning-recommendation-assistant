@@ -78,32 +78,75 @@ SELECT current_database();
 SHOW server_encoding;
 SHOW client_encoding;
 
+WITH expected(explanation) AS (
+    VALUES (U&'The correct form is mokykl\0105 because \012F requires the accusative case for direction.')
+)
 SELECT ar.answer_rule_id, ar.rule_version, e.exercise_id,
+       ar.expected_answer COLLATE "C" = expected.explanation AS matches_expected,
        ar.expected_answer COLLATE "C" =
-           U&'The correct form is mokykl\0105 because \012F requires the accusative case for direction.' AS matches_expected,
+           convert_from(convert_to(expected.explanation, 'UTF8'), 'WIN1251') AS matches_win1251,
        encode(convert_to(ar.expected_answer, 'UTF8'), 'hex') AS stored_utf8_hex
 FROM exercise_answer_rules ar
 JOIN exercises e USING (exercise_id)
 JOIN topics t USING (topic_id)
 JOIN courses c USING (course_id)
+CROSS JOIN expected
 WHERE c.course_code = 'LITHUANIAN' AND t.topic_code = 'NOUN_CASES'
 ORDER BY ar.rule_version DESC, ar.answer_rule_id DESC;
 
-SELECT r.recommendation_id, r.attempt_id, a.answer_rule_id, r.learner_decision,
+WITH known_text(label, explanation) AS (
+    VALUES
+        ('assessment rule', U&'The correct form is mokykl\0105 because \012F requires the accusative case for direction.'),
+        ('historical snippet', U&'The Lithuanian preposition \012F indicating direction requires the accusative case: \012F mokykl\0105.')
+),
+variants AS (
+    SELECT label, encoding, convert_from(convert_to(explanation, 'UTF8'), encoding) AS corrupted
+    FROM known_text
+    CROSS JOIN (VALUES ('WIN1251'::name), ('WIN1252'::name), ('WIN1257'::name)) AS encodings(encoding)
+)
+SELECT r.recommendation_id, r.attempt_id, a.answer_rule_id, a.exercise_id,
+       ar.rule_version, r.learner_decision, c.course_code, t.topic_code,
+       ec.error_code, target.topic_code AS recommended_topic,
+       (v.label IS NOT NULL AND ar.rule_version = 1 AND NOT a.is_correct
+        AND c.course_code = 'LITHUANIAN' AND t.topic_code = 'NOUN_CASES'
+        AND rule_ec.error_code = 'WRONG_CASE' AND rule_ec.course_id = c.course_id
+        AND rr.error_category_id = a.error_category_id
+        AND target.course_id = c.course_id AND target.topic_code = 'ACCUSATIVE') AS repair_match,
+       v.label AS matched_text, v.encoding AS matched_encoding,
        encode(convert_to(r.explanation, 'UTF8'), 'hex') AS stored_utf8_hex
 FROM recommendations r
 JOIN attempts a USING (attempt_id)
-JOIN exercises e USING (exercise_id)
-JOIN topics t USING (topic_id)
-JOIN courses c USING (course_id)
-WHERE c.course_code = 'LITHUANIAN' AND t.topic_code = 'NOUN_CASES'
-ORDER BY r.recommendation_id DESC
-LIMIT 20;
+JOIN exercise_answer_rules ar USING (answer_rule_id)
+JOIN exercises e ON e.exercise_id = a.exercise_id
+JOIN topics t ON t.topic_id = e.topic_id
+JOIN courses c ON c.course_id = t.course_id
+LEFT JOIN error_categories ec ON ec.error_category_id = a.error_category_id
+LEFT JOIN error_categories rule_ec ON rule_ec.error_category_id = ar.error_category_id
+JOIN recommendation_rules rr USING (recommendation_rule_id)
+JOIN topics target ON target.topic_id = rr.recommended_topic_id
+LEFT JOIN variants v ON r.explanation COLLATE "C" = v.corrupted
+WHERE (c.course_code = 'LITHUANIAN' AND t.topic_code = 'NOUN_CASES')
+   OR r.recommendation_id IN (1, 8, 13, 14, 15, 16, 17)
+ORDER BY r.recommendation_id;
 ```
 
-Correct text contains `c485` (ą) and `c4af` (į). The reproduced Windows-1252 signature is `c384e280a6` and `c384c2af`. If PostgreSQL reports `SQL_ASCII` or another unexpected server encoding, stop before repair and record the result. If the stored bytes are correct, inspect `recommendation.explanation` in the browser's Network response to `POST /api/attempts`. A correct HTTP response with incorrect terminal output points to terminal rendering. If HTTP and browser rendering differ, compare a new result with the original result, which may have retained an earlier response in the learning session.
+Correct text contains `c485` (ą) and `c4af` (į). Windows-1251 misdecoding produces `d094e280a6` and `d094d087`. Windows-1252 misdecoding produces `c384e280a6` and `c384c2af`. Use the full-text match to identify each affected recommendation. If PostgreSQL reports anything other than `UTF8` for the server encoding, stop before repair. If stored bytes are correct, inspect `recommendation.explanation` in the browser's Network response to `POST /api/attempts`. Compare with a fresh result, since the current learning session may retain a previous response.
 
-For a UTF-8 database, stop app traffic during the repair so an in-flight attempt cannot copy the old rule. Connect from the repository root as above and preview the changes with a transaction you roll back.
+The original reference seed in commit `ac42291` supplied “The Lithuanian preposition į indicating direction requires the accusative case: į mokyklą.” The original demo attempt seed copied approved snippet text into recommendations. ID 1's reported prefix is consistent with that text. Confirm its full match using `matched_text`, `matched_encoding` and `repair_match` above. A null match requires further investigation using the returned UTF-8 hex.
+
+For the reported Windows database, the supplied diagnostic confirms one affected rule. Expect six recommendation updates if IDs 8, 13, 14, 15, 16 and 17 all match the full assessment-rule text under a supported encoding and have the expected rule and topic relationships. Expect seven if ID 1 also matches the full historical snippet under a supported encoding and belongs to the same repair scope. The appearance of the seven explanations alone cannot establish those counts.
+
+Stop the app before repair so no in-flight attempt can copy the old rule. Open PowerShell in the repository root and create a backup with a PostgreSQL client matching your server major version. Use your actual role and database name. PostgreSQL prompts for the password when required.
+
+```powershell
+$backup = ".\ai_learning_db-before-bug-02-1-$(Get-Date -Format yyyyMMdd-HHmmss).dump"
+pg_dump -h localhost -p 5432 -U your_local_db_user -d ai_learning_db -Fc -f $backup
+if ($LASTEXITCODE -ne 0) { throw "Database backup failed" }
+pg_restore --list $backup
+if ($LASTEXITCODE -ne 0) { throw "Backup archive could not be read" }
+```
+
+Reconnect with the psql command above and preview the [repair script](../../database/repairs/bug-02-lithuanian-explanation.sql). It updates only explanation text for exact Windows-1251, Windows-1252 or Windows-1257 matches for the scoped version 1 Lithuanian wrong-case rule and its accusative recommendations. The historical snippet is eligible only in recommendations. The script prints counts for the two tables.
 
 ```sql
 BEGIN;
@@ -111,7 +154,7 @@ BEGIN;
 ROLLBACK;
 ```
 
-The [repair script](../../database/repairs/bug-02-lithuanian-explanation.sql) reports how many answer rules and recommendations it would update. It matches only the full seeded explanation misdecoded as Windows-1252 or Windows-1257 and scopes updates to the version 1 Lithuanian wrong-case rule and its accusative recommendations. Review both counts. If they match your findings, repeat with `COMMIT` in place of `ROLLBACK`, then rerun the read-only queries. A second repair run reports zero changes. For a different signature or unexpected counts, keep the transaction rolled back and record the hex and original import command for investigation.
+If both counts match your read-only findings, start a new transaction, run the script again, and check its counts before entering `COMMIT;`. Enter `ROLLBACK;` if the counts differ or an error occurs. After committing, rerun the read-only queries and the rollback preview. Repaired rows should have the correct UTF-8 bytes and the preview should report zero changes. For an unmatched row, retain the original value and record the full hex and import procedure.
 
 Start a new Lithuanian diagnostic attempt with `mokykla is correct`. On the demo database the result is at `/courses/2/exercises/2/result`. Verify that the Network response and visible recommendation both say “The correct form is mokyklą because į requires the accusative case for direction.” Accept that recommendation and reject another from a separate attempt. Then submit `Aš einu į mokyklą.` and verify that it is correct with no recommendation. Repeat the Python walkthrough to check its existing flow.
 
