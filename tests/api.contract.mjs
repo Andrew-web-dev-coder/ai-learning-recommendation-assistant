@@ -380,23 +380,38 @@ test('Live Express responses and PostgreSQL persistence', async t => {
     const repair = await readFile(new URL('../database/repairs/bug-02-lithuanian-explanation.sql', import.meta.url), 'utf8');
     const before = (await snapshot()).rows;
     assert.equal(before[0].recommendation.learner_decision, 'rejected');
-    await db.query('BEGIN');
-    try {
-      await db.query(
-        `UPDATE exercise_answer_rules ar
-         SET expected_answer = convert_from(convert_to(ar.expected_answer, 'UTF8'), 'WIN1257')
-         FROM attempts a WHERE a.answer_rule_id = ar.answer_rule_id AND a.attempt_id = $1`, [attempt_id],
-      );
-      await db.query(
-        `UPDATE recommendations SET explanation = 'The correct form is mokyklÄ… because Ä¯ requires the accusative case for direction.'
-         WHERE recommendation_id = $1`, [recommendation_id],
-      );
-      assert.notEqual((await snapshot()).rows[0].expected_answer, lithuanianExplanation);
-      assert.deepEqual((await db.query(repair)).rows, [{ answer_rules_corrected: '1', recommendations_corrected: '1' }]);
-      assert.deepEqual((await snapshot()).rows, before);
-      assert.deepEqual((await db.query(repair)).rows, [{ answer_rules_corrected: '0', recommendations_corrected: '0' }]);
-    } finally {
-      await db.query('ROLLBACK');
+    const historical = 'The Lithuanian preposition į indicating direction requires the accusative case: į mokyklą.';
+    for (const [encoding, explanation] of [
+      ['WIN1251', lithuanianExplanation],
+      ['WIN1251', historical],
+      ['WIN1252', lithuanianExplanation],
+      ['WIN1257', lithuanianExplanation],
+    ]) {
+      await db.query('BEGIN');
+      try {
+        await db.query(
+          `UPDATE exercise_answer_rules ar
+           SET expected_answer = convert_from(convert_to(ar.expected_answer, 'UTF8'), $2)
+           FROM attempts a WHERE a.answer_rule_id = ar.answer_rule_id AND a.attempt_id = $1`, [attempt_id, encoding],
+        );
+        await db.query(
+          `UPDATE recommendations SET explanation = convert_from(convert_to($2, 'UTF8'), $3)
+           WHERE recommendation_id = $1`, [recommendation_id, explanation, encoding],
+        );
+        const [corrupted] = (await snapshot()).rows;
+        assert.notEqual(corrupted.expected_answer, lithuanianExplanation);
+        assert.notEqual(corrupted.explanation, explanation);
+        if (encoding === 'WIN1251' && explanation === lithuanianExplanation) {
+          const hex = Buffer.from(corrupted.explanation).toString('hex');
+          assert.match(hex, /d094e280a6/);
+          assert.match(hex, /d094d087/);
+        }
+        assert.deepEqual((await db.query(repair)).rows, [{ answer_rules_corrected: '1', recommendations_corrected: '1' }]);
+        assert.deepEqual((await snapshot()).rows, [{ ...before[0], explanation }]);
+        assert.deepEqual((await db.query(repair)).rows, [{ answer_rules_corrected: '0', recommendations_corrected: '0' }]);
+      } finally {
+        await db.query('ROLLBACK');
+      }
     }
   });
 });

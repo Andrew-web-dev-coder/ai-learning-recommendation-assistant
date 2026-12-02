@@ -76,14 +76,19 @@ jobs:
           PGPORT: ${{ job.services.postgres.ports[5432] }}
           PGUSER: contract
           PGPASSWORD: contract_ci_only
-          PGDATABASE: seed_encoding_check
         run: |
-          createdb --maintenance-db=postgres --template=template0 --encoding=UTF8 "$PGDATABASE"
-          PGCLIENTENCODING=WIN1252 psql -X -v ON_ERROR_STOP=1 \
-            -f database/migrations/001_initial_schema.sql \
-            -f database/seeds/001_reference_data.sql
-          actual=$(PGCLIENTENCODING=UTF8 psql -X -v ON_ERROR_STOP=1 -Atc "SELECT expected_answer FROM exercise_answer_rules WHERE exercise_id = 2")
-          test "$actual" = 'The correct form is mokyklą because į requires the accusative case for direction.'
+          for encoding in WIN1251 WIN1252; do
+            export PGDATABASE="seed_encoding_${encoding,,}"
+            createdb --maintenance-db=postgres --template=template0 --encoding=UTF8 "$PGDATABASE"
+            PGCLIENTENCODING="$encoding" psql -X -v ON_ERROR_STOP=1 \
+              -f database/migrations/001_initial_schema.sql \
+              -f database/seeds/001_reference_data.sql \
+              -f database/seeds/002_demo_attempts.sql
+            actual=$(PGCLIENTENCODING=UTF8 psql -X -v ON_ERROR_STOP=1 -Atc "SELECT expected_answer FROM exercise_answer_rules WHERE exercise_id = 2")
+            test "$actual" = 'The correct form is mokyklą because į requires the accusative case for direction.'
+            demo=$(PGCLIENTENCODING=UTF8 psql -X -v ON_ERROR_STOP=1 -Atc "SELECT r.explanation FROM recommendations r JOIN attempts a USING (attempt_id) WHERE a.exercise_id = 2")
+            test "$demo" = 'The Lithuanian preposition į indicating direction requires the accusative case: į mokyklą.'
+          done
 
       - name: Verify live HTTP responses and database consistency
         env:
