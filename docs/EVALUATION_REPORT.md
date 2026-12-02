@@ -129,8 +129,21 @@ The classifier covers selected sentence patterns for the seeded exercise. Unreco
 
 To verify manually, follow the [local API and frontend setup](api/README.md), open `/courses/2/exercises/2` and submit each answer in the table separately. Return to the diagnostic after each result. Accept a recommendation on one incorrect attempt and reject a recommendation on another. Verify the saved decision on each result and the absence of a recommendation after the correct answer.
 
-### BUG-02 Lithuanian explanation encoding
+### BUG-02 and BUG-02.1 Lithuanian explanation encoding
 
-On PostgreSQL 17 with a UTF-8 database, importing the original UTF-8 reference seed with `PGCLIENTENCODING=WIN1252` stored `mokyklÄ… because Ä¯`. PostgreSQL treated the UTF-8 byte pairs as separate Windows-1252 characters at import time. A UTF-8 connection subsequently read those same corrupted characters. Repeating the import with the updated seed under the same initial client setting stored `mokyklą because į`. This reproduces the failure mechanism. Confirm the encoding signature and import procedure on the affected Windows database using the read-only checks. [Windows diagnostics and verification](api/README.md#diagnose-and-repair-lithuanian-recommendation-text)
+Automated reproduction on PostgreSQL 17 showed that importing the original UTF-8 seeds with a Windows code page caused PostgreSQL to store corrupted characters in the assessment rule and recommendation text. BUG-02 makes direct seed imports use UTF-8. BUG-02.1 extends the exact-match repair to Windows-1251 alongside Windows-1252 and Windows-1257 and restores the original wording of historical demo recommendations. The live contract checks the exact Unicode text in PostgreSQL and HTTP responses. The browser suite covers both recommendation decisions and the corrected-answer flow. [BUG-02 implementation](https://github.com/Andrew-web-dev-coder/ai-learning-recommendation-assistant/pull/23) · [BUG-02.1 implementation](https://github.com/Andrew-web-dev-coder/ai-learning-recommendation-assistant/pull/24)
 
-The live HTTP contract checks the exact sentence in the seeded rule, saved recommendation, and HTTP response. The repair regression checks exact Windows-1252 and Windows-1257 variants, preserves the attempt and its rejected decision, and verifies a repeat repair makes zero changes. The browser journeys assert the exact explanation and exercise both decision paths and corrected-answer submission.
+#### Final manual verification on Windows
+
+The developer manually verified the merged fixes on Windows with PostgreSQL 18.7 and `main` at merge commit `b2c3a64`.
+
+| Check | Result |
+| --- | --- |
+| Backup | Created the database backup and successfully listed the archive contents. |
+| Transactional preview and repair | The preview reported 1 assessment rule and 7 historical recommendations to correct. The repair transaction committed successfully. |
+| Idempotency | A second execution reported 0 corrected rules and 0 corrected recommendations. |
+| Stored Unicode | Assessment rule ID 2 and all seven historical recommendations matched their expected Unicode text. |
+| New diagnostic attempt | The misconception was classified as error category ID 2 and recommended **Accusative Case**. The result page displayed `ą` and `į` correctly. |
+| Acceptance and persistence | The recommendation was accepted through the UI. PostgreSQL confirmed `recommendation_id = 19`, `attempt_id = 23`, `learner_decision = accepted`, and `matches_expected = true`. |
+
+BUG-02 and BUG-02.1 are ready for closure review. [Windows diagnostics and recovery procedure](api/README.md#diagnose-and-repair-lithuanian-recommendation-text)
