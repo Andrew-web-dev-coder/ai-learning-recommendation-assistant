@@ -1,5 +1,11 @@
 # API changelog and version policy
 
+## 0.2.0
+
+- Assessment clients must sign in through OIDC and send same-origin requests. Send only `exercise_id` and `submitted_answer` for a new attempt. A legacy `learner_id` must match the session mapping.
+- Health now returns a minimal payload and uses 503 when unavailable. Parser errors return JSON, the JSON cap is 64 KiB, and throttled requests return 429.
+- Apply migration 003 to add assessor mappings. The [local setup](README.md#getting-started) uses synthetic learners and a loopback OIDC provider.
+
 ## 0.1.0
 
 The `info.version` in the [OpenAPI contract](openapi.json) identifies the first documented MVP API. Existing paths under `/api` are unversioned. The package version in `package.json` is separate.

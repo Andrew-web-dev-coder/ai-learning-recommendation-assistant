@@ -101,7 +101,8 @@ test('desktop cold catalog, diagnostic and warm cache', async ({ page, app, brow
   const counts = Object.fromEntries(['GET', 'POST', 'PATCH'].map(method => [
     method, api.filter(request => request.method === method).length,
   ]));
-  expect(counts).toEqual({ GET: 3, POST: 1, PATCH: 1 });
+  expect(counts).toEqual({ GET: 4, POST: 1, PATCH: 1 });
+  expect(api.filter(request => request.path === '/api/auth/session')).toHaveLength(1);
   expect(warm.requests).toBe(0);
 
   const bundles = await bundleSizes();

@@ -43,6 +43,11 @@ export function AppShell() {
               </NavLink>
             </nav>
             <ThemeToggle />
+            <form action="/api/auth/logout" method="post">
+              <button className="secondary-button" type="submit">
+                Sign out
+              </button>
+            </form>
           </div>
         </div>
       </header>

@@ -22,6 +22,6 @@ Swagger CLI validates OpenAPI structure. The unit tests cover deterministic clas
 
 ## Security and known limitations
 
-The service is an unauthenticated local MVP. Documentation identifies the demo learner convention, ownership gaps, CORS boundary and credential handling. Only synthetic data should be used for demos and tests. Proposed identity, rate limiting, pagination, error identifiers and idempotency policies are future work. Deterministic assessment supports the two seeded exercise IDs. Contract tests cover representative live flows with fresh fixtures and leave deployment security, load, browser behavior and network loss at commit time for separate verification.
+The assessment service requires individual OIDC sessions with synthetic learner ownership. The security guide covers Origin checks, quotas, credential handling and remaining deployment work. Deterministic assessment supports the two seeded exercise IDs. Contract tests exercise live PostgreSQL, OIDC and Express. Browser tests cover both learning tracks and sign-in and logout. Hosting and load verification are separate.
 
 Future improvements may include automated compatibility diffs against released contracts, generated client conformance suites for independent consumers and deployment smoke checks after the service has a shared environment. This section is maintained in the repository for later incorporation into the written diploma report.

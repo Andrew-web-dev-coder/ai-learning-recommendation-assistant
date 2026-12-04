@@ -1,6 +1,6 @@
 # AI Learning Recommendation Assistant — current diploma MVP
 
-**Current implementation (November 2026):** React + TypeScript frontend, Express REST API, PostgreSQL persistence and deterministic assessment/recommendation logic. The current demo supports introductory Python and selected Lithuanian grammar exercises. It does **not** yet integrate an external LLM, authentication or a production deployment.
+React and TypeScript, Express, PostgreSQL and deterministic recommendations support introductory Python and Lithuanian grammar exercises. The synthetic assessment demo requires individual assessor sign-in. Production hosting is tracked separately.
 
 ## Start here
 
@@ -18,7 +18,14 @@
 - Backend routes: `server/index.ts`; deterministic classifier: `server/assessment.ts`
 - Database migration: `database/migrations/001_initial_schema.sql`; reference seed: `database/seeds/001_reference_data.sql`
 
-To run locally, install dependencies with `npm ci`, configure PostgreSQL using `DB_HOST`, `DB_PORT`, `DB_USER`, `DB_PASSWORD`, `DB_NAME`, run the migration and seed, then launch `npm run server:dev` and `npm run dev` in separate terminals. See the API tutorial for detailed commands and sample requests.
+## Run the synthetic assessment locally
+
+1. Install Node 24, dependencies with `npm ci`, and PostgreSQL. Create a fresh UTF-8 database and apply the [schema, migrations and seed](docs/api/README.md#getting-started).
+2. Copy [.env.example](.env.example) to `.env` and set your database values. Generate separate values for `OIDC_CLIENT_SECRET` and `SESSION_SECRET` with `node -e "console.log(require('node:crypto').randomBytes(32).toString('base64url'))"`. Keep these values in the ignored file.
+3. Run `npm run oidc:dev`, `npm run server:dev`, and `npm run dev` in separate terminals. Open `http://127.0.0.1:5173`, select **Sign in**, enter the synthetic username `demo-assessor` and any placeholder password such as `synthetic`, and complete the consent screen.
+4. Try both learning tracks using synthetic answers. Select **Sign out** to end the application session.
+
+The loopback identity provider is included for development and tests. The [security guide](docs/api/SECURITY.md) documents the approved access model and deployment limitations.
 
 ## Verify the current MVP
 

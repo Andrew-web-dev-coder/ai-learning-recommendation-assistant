@@ -148,7 +148,7 @@ test('real PATCH conflict leaves the competing decision intact and closes contro
   const path = '/api/recommendations/' + result.recommendation.recommendation_id + '/decision';
   const winner = await fetch(app.origin + path, {
     method: 'PATCH',
-    headers: { 'Content-Type': 'application/json' },
+    headers: { 'Content-Type': 'application/json', Origin: app.url, Cookie: app.cookie },
     body: JSON.stringify({ decision: 'rejected' }),
   });
   expect(winner.status).toBe(200);
