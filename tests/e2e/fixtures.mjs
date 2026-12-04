@@ -3,17 +3,29 @@ import { readFile } from 'node:fs/promises';
 import { preview } from 'vite';
 import { startContractEnvironment } from '../contract-environment.mjs';
 
+import { availablePort } from '../local-oidc.mjs';
+import { signIn } from '../oidc-login.mjs';
+
 const contract = JSON.parse(await readFile(new URL('../../docs/api/openapi.json', import.meta.url), 'utf8'));
 export const answers = contract.paths['/api/attempts'].post.requestBody.content['application/json'].examples;
 
 export const test = base.extend({
   // Start one application and one newly migrated database per test.
+  context: async ({ context, app }, use) => {
+    const index = app.cookie.indexOf('=');
+    await context.addCookies([{
+      name: app.cookie.slice(0, index), value: app.cookie.slice(index + 1),
+      url: app.url, httpOnly: true, sameSite: 'Lax',
+    }]);
+    await use(context);
+  },
   app: async ({}, use) => {
     const cleanup = [];
     try {
-      const { db, origin } = await startContractEnvironment({ after: fn => cleanup.push(fn) });
+      const port = await availablePort();
+      const { db, origin, appOrigin } = await startContractEnvironment({ after: fn => cleanup.push(fn) }, { frontendPort: port });
       const frontend = await preview({
-        preview: { host: '127.0.0.1', port: 0, strictPort: true, proxy: { '/api': origin } },
+        preview: { host: '127.0.0.1', port, strictPort: true, proxy: { '/api': origin } },
       });
       cleanup.push(() => new Promise((resolve, reject) => {
         frontend.httpServer.close(error => error ? reject(error) : resolve());
@@ -26,7 +38,9 @@ export const test = base.extend({
         diagnostic: `/courses/${row.course_id}/exercises/${row.exercise_id}`,
         exerciseId: row.exercise_id,
       }]));
-      await use({ db, origin, tracks, url: `http://127.0.0.1:${frontend.httpServer.address().port}` });
+      const { cookie, status } = await signIn(appOrigin);
+      expect(status).toBe(303);
+      await use({ db, origin, tracks, url: appOrigin, cookie });
     } finally {
       try {
         await cleanup[1]?.();

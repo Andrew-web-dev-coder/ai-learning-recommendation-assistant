@@ -60,7 +60,7 @@ Path IDs are positive decimal strings within PostgreSQL BIGINT range. The diagno
 
 Vite dev and preview serve the SPA at local routes. A production static host must serve existing assets normally and fall back to `index.html` for frontend navigation requests. Missing assets should retain their HTTP error, and any reverse-proxied `/api/` traffic must bypass that fallback. The browser router assumes the app is served at the origin root. The catch-all renders a client-side Not Found screen after the HTML document loads.
 
-The build defaults to `http://localhost:3001` for API calls. Set public build-time `VITE_API_URL` for another origin. An empty value uses same-origin `/api/`. The existing backend CORS configuration allows `http://localhost:5173`. A shared deployment would need a compatible origin or proxy arrangement. Frontend environment variables are public.
+API calls use the app origin. Vite proxies local `/api` requests to loopback Express. A shared environment must serve both the UI and API on one HTTPS origin. [Assessor access and security](../api/SECURITY.md)
 
 React Router's `lazy` imports each page module independently. The root fallback announces the first page load, and the shell announces lazy navigation while the current page remains visible. Data loading uses a separate status at each screen. RTK Query shares catalog data across subscribed routes and revalidates according to the cache policy. [Dynamic imports](../../src/app/routes.tsx) · [Loading feedback](../../src/app/AppShell.tsx) · [RTK Query service](../../src/features/learning/api.ts)
 

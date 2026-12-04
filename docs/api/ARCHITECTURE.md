@@ -9,6 +9,7 @@ flowchart LR
     Learner["Learner"] --> Browser["Browser demo"]
     Developer["Developer or integrator"] --> Client["Direct HTTP client"]
     Browser --> Platform
+    Browser <-->|Sign-in| IDP[OIDC provider]
     Client --> Platform
     subgraph Platform["Local learning recommendation system"]
         API["Express REST API"] --> DB[("PostgreSQL")]
@@ -16,7 +17,7 @@ flowchart LR
     Operator["Local database operator"] -->|"Apply migrations and seed data"| DB
 ```
 
-The browser and direct clients use the same six-operation HTTP contract. The local operator provisions the schema and seed catalog. There is one API process and one PostgreSQL database connection pool per process.
+The browser and direct clients use the same HTTP contract. The local operator provisions the schema and seed catalog. There is one API process and one PostgreSQL database connection pool per process.
 
 ## Components and dependencies
 
@@ -32,8 +33,9 @@ flowchart LR
 
 | Component | Current responsibility |
 | --- | --- |
-| [React frontend](../../src/App.tsx) | Fetches courses and exercises, submits answers using demo learner ID 1, displays assessment outcomes, and sends accept or reject decisions. Uses `http://localhost:3001` as its API base URL. |
-| [Express API](../../server/index.ts) | Validates request fields, checks references and configures JSON parsing and CORS. Coordinates attempt transactions and performs a conditional update for learner decisions. |
+| [React frontend](../../src/main.tsx) | Checks assessor session status, fetches courses and exercises, submits answers, displays outcomes, and sends decisions on the application origin. |
+| [Express API](../../server/index.ts) | Validates request fields, checks references and configures JSON parsing. Coordinates attempt transactions and delegates decision persistence. |
+| [Assessor access](../../server/access.ts) | Validates OIDC login and session ownership, enforces Origin checks and applies IP and assessor quotas. |
 | [Deterministic assessment](../../server/assessment.ts) | Applies Unicode NFC normalization, lowercasing and whitespace normalization. Python (exercise 1) uses exact normalized variants. Lithuanian Grammar (exercise 2) recognizes supported noun-form and case claims across clauses. Unmatched or conflicting claims yield uncertainty. |
 | Recommendation selection | For an incorrect answer, uses the error category from the highest-version answer rule for the exercise (highest rule ID breaks ties). Chooses the active recommendation rule with the lowest priority number, then lowest rule ID. The stored expected answer supplies the explanation. |
 | [PostgreSQL](../../database/migrations/001_initial_schema.sql) | Stores the catalog, learners, answer rules, submitted answers, persisted recommendations and decisions. Correct attempts commit alone. Incorrect attempts and their recommendations commit together. |
@@ -46,11 +48,11 @@ Learners decide whether to follow a recommendation. An accepted or rejected deci
 | Express attempt handler | Deterministic assessment module | In-process TypeScript call with numeric exercise ID and raw answer |
 | Express route handlers | `pg` pool and PostgreSQL | Parameterized SQL over the configured database connection |
 | Attempt handler rule selection | Answer rules, error categories, recommendation rules and topics | SQL queries within the same attempt transaction |
-| Express decision handler | Recommendations table | One conditional UPDATE, then an existence query only if the UPDATE returns no row |
+| Express decision handler | Recommendations table | Owner-scoped conditional UPDATE, then an owner-scoped existence query if no row changed |
 
 ## Sequence diagrams
 
-Both write sequences begin after Express has matched the route and parsed JSON. Parser or path-decoding failures can terminate before route logic with the [framework error responses](API_DESIGN.md#error-taxonomy).
+Both write sequences begin after session, Origin and quota checks and JSON parsing. A valid legacy learner ID that differs from the session learner returns 403 before a transaction starts. Parser or path-decoding failures can terminate before route logic with the [framework error responses](API_DESIGN.md#error-taxonomy).
 
 ### Diagnostic answer and recommendation
 
@@ -121,12 +123,12 @@ sequenceDiagram
     alt Invalid ID or decision
         API-->>Client: 400 Invalid recommendation ID or decision
     else Valid ID and accepted or rejected
-        API->>DB: UPDATE matching pending row and RETURNING decision
+        API->>DB: UPDATE matching pending owned row and RETURNING decision
         alt Row updated
             DB-->>API: Recommendation ID, attempt ID and saved decision
             API-->>Client: 200 Decision saved
         else Zero rows updated
-            API->>DB: SELECT recommendation by ID
+            API->>DB: SELECT owned recommendation by ID
             alt Row missing
                 API-->>Client: 404 Recommendation not found
             else Row exists
@@ -138,7 +140,7 @@ sequenceDiagram
     end
 ```
 
-The pending condition is part of the SQL UPDATE. Under competing accept and reject requests, one transition takes effect. A later request finds no pending row and returns 409 if the recommendation still exists. An existing decision cannot be overwritten through this route.
+The pending condition is part of the SQL UPDATE. Under competing accept and reject requests, one transition takes effect. A subsequent request by the owner gets 409. A request by another assessor receives 404. An existing decision cannot be overwritten through this route.
 
 ## Future LLM integration
 

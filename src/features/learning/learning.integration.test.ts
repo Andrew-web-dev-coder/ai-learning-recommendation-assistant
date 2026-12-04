@@ -5,6 +5,7 @@ import { normalizeApiError } from './apiErrors'
 import { checkAnswer, recordDecision } from './workflowActions'
 import { selectWorkflow, selectWorkflowControls, workflowActions } from './workflowSlice'
 
+vi.hoisted(() => vi.stubGlobal('location', new URL('http://127.0.0.1:5173')))
 const python = { courseId: '1', exerciseId: '1' }
 const lithuanian = { courseId: '2', exerciseId: '2' }
 const { getHealth, getCourses, getCourseTopics, getCourseExercises } = learningApi.endpoints
@@ -94,7 +95,7 @@ describe('store and RTK Query cache', () => {
 
   it('evicts the health query when unused for 15 seconds', async () => {
     vi.useFakeTimers()
-    fetchMock.mockImplementation(async () => ok({ database: 'fixture', message: 'Healthy' }))
+    fetchMock.mockImplementation(async () => ok({}))
     const query = store.dispatch(getHealth.initiate())
     await query.unwrap()
     expect(new URL(fetchMock.mock.calls[0][0].url).pathname).toBe('/api/health')
@@ -136,7 +137,7 @@ describe('exercise-scoped writes', () => {
     const pending = deferredResponse()
     fetchMock.mockImplementation(async (request) => {
       const body = await request.json()
-      expect(body).toMatchObject({ learner_id: 1, submitted_answer: 'fixture' })
+      expect(body).toMatchObject({ submitted_answer: 'fixture' })
       return body.exercise_id === 1 ? pending.promise : correct()
     })
     const first = store.dispatch(checkAnswer(python, 'fixture'))
