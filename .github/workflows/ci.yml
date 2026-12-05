@@ -36,8 +36,15 @@ jobs:
       - name: Run ESLint
         run: npm run lint
 
-      - name: Build application
-        run: npm run build
+      - name: Build App Service release
+        run: bash scripts/package-app-service.sh "$RUNNER_TEMP/app-service.zip"
+
+      - name: Upload App Service release
+        uses: actions/upload-artifact@v4
+        with:
+          name: app-service-${{ github.sha }}
+          path: ${{ runner.temp }}/app-service.zip
+          retention-days: 7
 
   http-contract:
     runs-on: ubuntu-latest

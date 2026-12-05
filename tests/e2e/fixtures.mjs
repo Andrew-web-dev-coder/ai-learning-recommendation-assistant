@@ -1,9 +1,7 @@
 import { expect, test as base } from '@playwright/test';
 import { readFile } from 'node:fs/promises';
-import { preview } from 'vite';
 import { startContractEnvironment } from '../contract-environment.mjs';
 
-import { availablePort } from '../local-oidc.mjs';
 import { signIn } from '../oidc-login.mjs';
 
 const contract = JSON.parse(await readFile(new URL('../../docs/api/openapi.json', import.meta.url), 'utf8'));
@@ -22,14 +20,9 @@ export const test = base.extend({
   app: async ({}, use) => {
     const cleanup = [];
     try {
-      const port = await availablePort();
-      const { db, origin, appOrigin } = await startContractEnvironment({ after: fn => cleanup.push(fn) }, { frontendPort: port });
-      const frontend = await preview({
-        preview: { host: '127.0.0.1', port, strictPort: true, proxy: { '/api': origin } },
-      });
-      cleanup.push(() => new Promise((resolve, reject) => {
-        frontend.httpServer.close(error => error ? reject(error) : resolve());
-      }));
+      const { db, origin, appOrigin } = await startContractEnvironment(
+        { after: fn => cleanup.push(fn) }, { serveFrontend: true },
+      );
       const { rows } = await db.query(
         'SELECT course_code, course_id, exercise_id FROM courses JOIN topics USING (course_id) JOIN exercises USING (topic_id) WHERE exercises.is_active',
       );
@@ -42,11 +35,7 @@ export const test = base.extend({
       expect(status).toBe(303);
       await use({ db, origin, tracks, url: appOrigin, cookie });
     } finally {
-      try {
-        await cleanup[1]?.();
-      } finally {
-        await cleanup[0]?.();
-      }
+      await cleanup[0]?.();
     }
   },
   baseURL: async ({ app }, use) => {
