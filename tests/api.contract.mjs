@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { setTimeout as delay } from 'node:timers/promises';
 import { readFile } from 'node:fs/promises';
 import { test } from 'node:test';
 import validatorModule from 'openapi-response-validator';
@@ -451,6 +452,16 @@ test('Assessor authentication, ownership, CSRF, revocation and quotas', async t 
     return url;
   })).status, 401);
 
+  assert.equal((await signIn(origin, 'demo-assessor', undefined, url => {
+    url.searchParams.set('nonce', 'different-nonce');
+    return url;
+  })).status, 401);
+  assert.equal((await signIn(origin, 'demo-assessor', undefined, url => {
+    assert.equal(url.searchParams.get('code_challenge_method'), 'S256');
+    url.searchParams.set('code_challenge', 'x'.repeat(43));
+    return url;
+  })).status, 401);
+
   const first = await signIn(origin);
   const second = await signIn(origin, 'second-assessor');
   assert.equal(first.status, 303);
@@ -486,6 +497,12 @@ test('Assessor authentication, ownership, CSRF, revocation and quotas', async t 
   assert.equal((await api('/api/auth/logout', { method: 'POST', cookie })).status, 403);
   assert.equal((await decide(decision, cookie)).status, 200);
   assert.equal((await decide(decision, second.cookie)).status, 404);
+  const alreadySignedIn = await api('/api/auth/login', { cookie });
+  assert.equal(alreadySignedIn.status, 303);
+  assert.equal(alreadySignedIn.headers.get('location'), '/courses');
+  assert.equal(alreadySignedIn.headers.get('set-cookie'), null);
+  // A stray callback while authenticated cannot create login state on this SID.
+  assert.equal((await api('/api/auth/callback', { cookie })).status, 401);
   const closed = await api('/api/auth/logout', { method: 'POST', cookie, requestOrigin: origin });
   assert.equal(closed.status, 303);
   assert.match(closed.headers.get('set-cookie'), /assessor\.dev=;/);
@@ -514,4 +531,21 @@ test('Assessor authentication, ownership, CSRF, revocation and quotas', async t 
   let status;
   for (let i = 0; i < 121 && status !== 429; i++) status = (await api('/api/auth/callback')).status;
   assert.equal(status, 429);
+});
+
+test('Assessor session expires at the ID token deadline even if its cookie is retained', async t => {
+  const { origin } = await startContractEnvironment(t, { idTokenLifetime: 4 });
+  const session = await signIn(origin);
+  assert.equal(session.status, 303);
+  const status = () => fetch(origin + '/api/auth/session', {
+    headers: { Cookie: session.cookie },
+  }).then(response => response.status);
+  assert.equal(await status(), 200);
+  await delay(4100);
+  assert.equal(await status(), 401);
+  const restart = await fetch(origin + '/api/auth/login', {
+    headers: { Cookie: session.cookie }, redirect: 'manual',
+  });
+  assert.equal(restart.status, 302);
+  assert.notEqual(restart.headers.get('set-cookie')?.split(';')[0], session.cookie);
 });

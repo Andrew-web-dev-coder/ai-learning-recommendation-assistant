@@ -14,7 +14,7 @@ const migrations = [
   'database/seeds/001_reference_data.sql',
 ];
 
-export async function startContractEnvironment(context, { frontendPort, writeLimit = 30 } = {}) {
+export async function startContractEnvironment(context, { frontendPort, writeLimit = 30, idTokenLifetime } = {}) {
   const input = process.env.CONTRACT_DB_URL;
   assert(input, 'Set CONTRACT_DB_URL for the disposable PostgreSQL service. See docs/api/TESTING.md.');
   const url = new URL(input);
@@ -72,7 +72,7 @@ export async function startContractEnvironment(context, { frontendPort, writeLim
   const appOrigin = frontendPort ? `http://127.0.0.1:${frontendPort}` : origin;
   const clientId = 'assessment';
   const clientSecret = randomBytes(32).toString('base64url');
-  oidc = await startLocalOidc({ port: await availablePort(), appOrigin, clientId, clientSecret });
+  oidc = await startLocalOidc({ port: await availablePort(), appOrigin, clientId, clientSecret, idTokenLifetime });
   await db.query(`INSERT INTO learners (learner_id, learner_code) OVERRIDING SYSTEM VALUE
     VALUES (9007199254740992, 'DEMO_LEARNER_002')`);
   await db.query(`INSERT INTO assessor_identities (issuer, subject, learner_id)

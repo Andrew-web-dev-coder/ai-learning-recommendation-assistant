@@ -94,6 +94,17 @@ export async function configureAccess(app: Express) {
     return rows[0]?.learner_id;
   }
 
+  async function sessionLearner(req: Request) {
+    const assessor = req.session.assessor;
+    if (assessor && assessor.expires > Date.now()) return learnerFor(assessor.subject);
+  }
+
+  function rotateSession(req: Request) {
+    return new Promise<void>((resolve, reject) => {
+      req.session.regenerate(error => error ? reject(error) : resolve());
+    });
+  }
+
   app.use('/api', (_req, res, next) => {
     res.set('Cache-Control', 'no-store');
     next();
@@ -116,6 +127,13 @@ export async function configureAccess(app: Express) {
   }));
 
   app.get('/api/auth/login', async (req, res) => {
+    res.set('Referrer-Policy', 'no-referrer');
+    if (await sessionLearner(req)) {
+      res.redirect(303, '/courses');
+      return;
+    }
+    // Never write login state onto a copy of an existing authenticated session.
+    await rotateSession(req);
     const verifier = oidc.randomPKCECodeVerifier();
     const state = oidc.randomState();
     const nonce = oidc.randomNonce();
@@ -129,14 +147,13 @@ export async function configureAccess(app: Express) {
       nonce,
       prompt: 'login',
     });
-    res.set('Referrer-Policy', 'no-referrer').redirect(url.href);
+    res.redirect(url.href);
   });
 
   app.get('/api/auth/callback', async (req, res) => {
     res.set('Referrer-Policy', 'no-referrer');
     const login = req.session.login;
-    delete req.session.login;
-    if (!login || login.expires <= Date.now()) {
+    if (req.session.assessor || !login || login.expires <= Date.now()) {
       res.status(401).json({ status: 'error', message: 'Sign-in failed' });
       return;
     }
@@ -162,9 +179,16 @@ export async function configureAccess(app: Express) {
       return;
     }
     const expires = Math.min(Date.now() + sessionLifetime, expiry * 1000);
-    await new Promise<void>((resolve, reject) => {
-      req.session.regenerate(error => error ? reject(error) : resolve());
+    // A logout, new sign-in, or store eviction may have destroyed this login
+    // transaction during the provider exchange. Check before creating a session.
+    const stillCurrent = await new Promise<boolean>(resolve => {
+      req.session.reload(error => resolve(!error && req.session.login?.state === login.state));
     });
+    if (!stillCurrent || expires <= Date.now()) {
+      res.status(401).json({ status: 'error', message: 'Sign-in failed' });
+      return;
+    }
+    await rotateSession(req);
     req.session.assessor = { subject, expires };
     res.redirect(303, '/courses');
   });
@@ -178,8 +202,7 @@ export async function configureAccess(app: Express) {
 
   app.use('/api', async (req, res, next) => {
     if (req.path === '/health' && ['GET', 'HEAD'].includes(req.method)) return next();
-    const assessor = req.session.assessor;
-    const learner = assessor && assessor.expires > Date.now() && await learnerFor(assessor.subject);
+    const learner = await sessionLearner(req);
     if (!learner) {
       res.status(401).json({ status: 'error', message: 'Sign-in required' });
       return;

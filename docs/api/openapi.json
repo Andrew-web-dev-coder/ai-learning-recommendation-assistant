@@ -967,6 +967,16 @@
               }
             }
           },
+          "303": {
+            "description": "An active assessor session already exists. Redirect to the courses page.",
+            "headers": {
+              "Location": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
           "429": {
             "description": "Request quota exceeded",
             "content": {
@@ -986,6 +996,20 @@
                   "type": "integer"
                 },
                 "description": "Seconds to wait before retrying"
+              }
+            }
+          },
+          "500": {
+            "description": "Unexpected server error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "status": "error",
+                  "message": "Request failed"
+                }
               }
             }
           }
@@ -1043,6 +1067,20 @@
                 "description": "Seconds to wait before retrying"
               }
             }
+          },
+          "500": {
+            "description": "Unexpected server error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "status": "error",
+                  "message": "Request failed"
+                }
+              }
+            }
           }
         }
       }
@@ -1096,6 +1134,20 @@
                   "type": "integer"
                 },
                 "description": "Seconds to wait before retrying"
+              }
+            }
+          },
+          "500": {
+            "description": "Unexpected server error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "status": "error",
+                  "message": "Request failed"
+                }
               }
             }
           }
@@ -1152,6 +1204,20 @@
                   "type": "integer"
                 },
                 "description": "Seconds to wait before retrying"
+              }
+            }
+          },
+          "500": {
+            "description": "Unexpected server error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "status": "error",
+                  "message": "Request failed"
+                }
               }
             }
           }

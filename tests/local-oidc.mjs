@@ -15,7 +15,7 @@ export async function availablePort() {
   return port;
 }
 
-export async function startLocalOidc({ port, appOrigin, clientId, clientSecret }) {
+export async function startLocalOidc({ port, appOrigin, clientId, clientSecret, idTokenLifetime }) {
   const issuer = `http://127.0.0.1:${port}`;
   if (!/^http:\/\/127\.0\.0\.1:\d+$/.test(appOrigin) || !clientId || !clientSecret) {
     throw new Error('Provide loopback APP_ORIGIN and local OIDC client settings');
@@ -30,6 +30,7 @@ export async function startLocalOidc({ port, appOrigin, clientId, clientSecret }
       token_endpoint_auth_method: 'client_secret_post',
     }],
     pkce: { required: () => true },
+    ...(idTokenLifetime && { ttl: { IdToken: idTokenLifetime } }),
     async findAccount(_context, subject) {
       if (!['demo-assessor', 'second-assessor', 'uninvited-assessor'].includes(subject)) return undefined;
       return { accountId: subject, claims: () => ({ sub: subject }) };

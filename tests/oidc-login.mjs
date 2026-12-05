@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 
 // Follow the provider's development interaction forms and the real callback.
 // Each test caller gets its own cookie jar.
-export async function signIn(origin, login = 'demo-assessor', changeCallback = url => url) {
+export async function signIn(origin, login = 'demo-assessor', changeCallback = url => url, changeAuthorization = url => url) {
   const cookies = new Map();
   let url = new URL('/api/auth/login', origin);
   let method = 'GET';
@@ -25,6 +25,7 @@ export async function signIn(origin, login = 'demo-assessor', changeCallback = u
       url = new URL(location, url);
       if (url.pathname === '/courses') return { status: 303, cookie: cookies.get('assessor.dev') };
       if (url.pathname === '/api/auth/callback') url = changeCallback(url);
+      if (url.searchParams.get('response_type') === 'code') url = changeAuthorization(url);
       method = 'GET';
       body = undefined;
     } else if (response.ok) {
