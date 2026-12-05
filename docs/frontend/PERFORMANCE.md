@@ -68,7 +68,7 @@ The harness always checks request reuse. Set `PERF_ENFORCE_BUDGETS=1` for byte c
 Use Node 24, the locked npm dependencies, Playwright Chromium and a disposable PostgreSQL 17 service. Follow [the existing Docker setup](TESTING.md#run-locally) through exporting `CONTRACT_DB_URL`, then run these commands in the same shell before the container exits.
 
 ```bash
-VITE_API_URL= npm run build
+npm run build
 PERF_ENFORCE_BUDGETS=1 npx playwright test -c playwright.performance.config.mjs
 PERF_ENFORCE_BUDGETS=1 PERF_LATENCY_MS=40 npx playwright test -c playwright.performance.config.mjs
 ```
@@ -84,3 +84,5 @@ The results cover desktop Chromium on loopback with two synthetic network condit
 ## FE-09 follow-up, 27 November 2026
 
 The [advanced requirements closure](ADVANCED_REQUIREMENTS_CLOSURE.md#production-bundle-and-fe-06-budgets) records the same enforced budgets, a baseline comparison for the production bundle, desktop and mobile Lighthouse catalog measurements, and a separate React profiling build. The FE-06 comparison above describes its original revisions.
+
+The assessor build makes one additional cold GET to `/api/auth/session` before loading the catalog. The warm catalog request budget remains zero.

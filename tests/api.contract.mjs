@@ -1,7 +1,9 @@
 import assert from 'node:assert/strict';
+import { setTimeout as delay } from 'node:timers/promises';
 import { readFile } from 'node:fs/promises';
 import { test } from 'node:test';
 import validatorModule from 'openapi-response-validator';
+import { signIn } from './oidc-login.mjs';
 import { startContractEnvironment } from './contract-environment.mjs';
 
 const { default: OpenAPIResponseValidator } = validatorModule;
@@ -46,20 +48,26 @@ test('Published response examples match their OpenAPI response schemas', () => {
 });
 
 test('Live Express responses and PostgreSQL persistence', async t => {
-  const { db, origin, database } = await startContractEnvironment(t);
+  const { db, origin } = await startContractEnvironment(t, { writeLimit: 100 });
+  const session = await signIn(origin);
+  assert.equal(session.status, 303);
   async function send(method, path, {
-    id, body, raw, media = 'application/json', contentType = 'application/json',
+    id, body, raw, cookie = session.cookie, requestOrigin = origin, contentType = 'application/json',
   } = {}) {
     const route = id === undefined ? path : path.replace(/\{\w+\}/, id);
     const response = await fetch(origin + route, {
       method,
-      headers: body !== undefined || raw !== undefined ? { 'Content-Type': contentType } : {},
+      headers: {
+        ...(body !== undefined || raw !== undefined ? { 'Content-Type': contentType } : {}),
+        ...(cookie ? { Cookie: cookie } : {}),
+        ...(requestOrigin ? { Origin: requestOrigin } : {}),
+      },
       body: raw ?? (body === undefined ? undefined : JSON.stringify(body)),
       signal: AbortSignal.timeout(5000),
     });
-    const text = await response.text();
+    const media = 'application/json';
     assert.equal(response.headers.get('content-type')?.split(';')[0], media);
-    const result = media === 'application/json' ? JSON.parse(text) : text;
+    const result = await response.json();
     validateResponse(spec.paths[path][method.toLowerCase()], response.status, media, result);
     return { status: response.status, result };
   }
@@ -87,12 +95,12 @@ test('Live Express responses and PostgreSQL persistence', async t => {
   const learnerId = Number(learner.learner_id);
   const courses = new Map();
   const exercises = new Map();
-  const pythonBody = { ...attemptExamples.pythonMisconception.value, learner_id: learnerId };
+  const pythonBody = { ...attemptExamples.pythonMisconception.value };
   const recommendations = new Map();
 
   await t.test('Health and all three seeded catalogs return JSON with BIGINT string IDs', async () => {
     assert.deepEqual(await request('GET', '/api/health', 200), {
-      status: 'ok', database, message: 'Backend connected to PostgreSQL',
+      status: 'ok',
     });
     const { courses: listed } = await request('GET', '/api/courses', 200);
     assert.deepEqual(listed.map(course => course.course_code), ['PYTHON', 'LITHUANIAN']);
@@ -247,14 +255,14 @@ test('Live Express responses and PostgreSQL persistence', async t => {
     assert.deepEqual(await rowCounts(), before);
   });
 
-  await t.test('Missing learner and missing or inactive exercise return 404 without writing', async () => {
+  await t.test('Foreign learner and missing or inactive exercise fail without writing', async () => {
     const before = await rowCounts();
     const { rows: [inactive] } = await db.query(
       `INSERT INTO exercises (topic_id, prompt, exercise_type, is_active)
        SELECT topic_id, 'Inactive test fixture', 'text', false FROM exercises WHERE exercise_id = $1
        RETURNING exercise_id`, [pythonBody.exercise_id],
     );
-    await expectError('POST', attemptPath, 404, 'Learner not found',
+    await expectError('POST', attemptPath, 403, 'Learner does not match signed-in assessor',
       { body: { ...pythonBody, learner_id: Number.MAX_SAFE_INTEGER } });
     for (const exercise_id of [Number.MAX_SAFE_INTEGER, Number(inactive.exercise_id)]) {
       await expectError('POST', attemptPath, 404, 'Active exercise not found', { body: { ...pythonBody, exercise_id } });
@@ -345,25 +353,24 @@ test('Live Express responses and PostgreSQL persistence', async t => {
     assert.equal(saved.learner_decision, winner.decision);
   });
 
-  await t.test('Default Express errors return HTML for parsing, payload size, charset and route decoding', async () => {
-    const media = 'text/html';
-    assert.match(await request('POST', attemptPath, 400, { raw: '{', media }), /Bad Request/);
-    assert.match(await request('POST', attemptPath, 413, {
-      body: { ...pythonBody, submitted_answer: 'a'.repeat(110000) }, media,
-    }), /Payload Too Large/);
-    assert.match(await request('POST', attemptPath, 415, {
-      body: pythonBody, media, contentType: 'application/json; charset=iso-8859-1',
-    }), /Unsupported Media Type/);
+  await t.test('Malformed, oversized, and unsupported JSON return sanitized errors', async () => {
+    await expectError('POST', attemptPath, 400, 'Malformed request', { raw: '{' });
+    await expectError('POST', attemptPath, 413, 'Request body too large', {
+      body: { ...pythonBody, submitted_answer: 'a'.repeat(65_536) },
+    });
+    await expectError('POST', attemptPath, 415, 'Unsupported request encoding', {
+      body: pythonBody, contentType: 'application/json; charset=iso-8859-1',
+    });
     const id = recommendations.get('accepted').recommendation.recommendation_id;
-    await request('PATCH', decisionPath, 400, { id, raw: '{', media });
-    await request('PATCH', decisionPath, 413, { id, body: { decision: 'a'.repeat(110000) }, media });
+    await request('PATCH', decisionPath, 400, { id, raw: '{' });
+    await request('PATCH', decisionPath, 413, { id, body: { decision: 'a'.repeat(110000) } });
     await request('PATCH', decisionPath, 415, {
-      id, body: { decision: 'accepted' }, media, contentType: 'application/json; charset=iso-8859-1',
+      id, body: { decision: 'accepted' }, contentType: 'application/json; charset=iso-8859-1',
     });
     for (const path of [topicsPath, exercisesPath]) {
-      await request('GET', path, 400, { id: '%', media });
+      await request('GET', path, 400, { id: '%' });
     }
-    await request('PATCH', decisionPath, 400, { id: '%', body: { decision: 'accepted' }, media });
+    await request('PATCH', decisionPath, 400, { id: '%', body: { decision: 'accepted' } });
   });
 
   await t.test('Repair corrects legacy Lithuanian text and preserves attempts and decisions', async () => {
@@ -414,4 +421,131 @@ test('Live Express responses and PostgreSQL persistence', async t => {
       }
     }
   });
+});
+
+test('Assessor authentication, ownership, CSRF, revocation and quotas', async t => {
+  const { db, origin, disableDatabase } = await startContractEnvironment(t);
+  const api = (path, { method = 'GET', cookie, requestOrigin, body, redirect = 'manual' } = {}) =>
+    fetch(origin + path, {
+      method, redirect,
+      headers: {
+        ...(cookie && { Cookie: cookie }),
+        ...(requestOrigin && { Origin: requestOrigin }),
+        ...(body && { 'Content-Type': 'application/json' }),
+      },
+      body: body && JSON.stringify(body),
+    });
+  const denied = async path => {
+    const response = await api(path);
+    assert.equal(response.status, 401);
+    assert.deepEqual(await response.json(), { status: 'error', message: 'Sign-in required' });
+  };
+
+  await denied('/api/courses');
+  const body = attemptExamples.pythonMisconception.value;
+  const post = (cookie, requestOrigin = origin) => api(attemptPath, { method: 'POST', cookie, requestOrigin, body });
+  assert.equal((await post()).status, 401);
+  assert.equal((await api('/api/auth/callback?state=orphan&code=orphan')).status, 401);
+  assert.equal((await signIn(origin, 'uninvited-assessor')).status, 401);
+  assert.equal((await signIn(origin, 'demo-assessor', url => {
+    url.searchParams.set('state', 'invalid');
+    return url;
+  })).status, 401);
+
+  assert.equal((await signIn(origin, 'demo-assessor', undefined, url => {
+    url.searchParams.set('nonce', 'different-nonce');
+    return url;
+  })).status, 401);
+  assert.equal((await signIn(origin, 'demo-assessor', undefined, url => {
+    assert.equal(url.searchParams.get('code_challenge_method'), 'S256');
+    url.searchParams.set('code_challenge', 'x'.repeat(43));
+    return url;
+  })).status, 401);
+
+  const first = await signIn(origin);
+  const second = await signIn(origin, 'second-assessor');
+  assert.equal(first.status, 303);
+  assert.equal(second.status, 303);
+  const cookie = first.cookie;
+  const crossOrigin = await post(cookie, 'https://other.invalid');
+  assert.equal(crossOrigin.status, 403);
+  assert.equal(crossOrigin.headers.get('access-control-allow-origin'), null);
+  const missingOrigin = await api(attemptPath, { method: 'POST', cookie, body });
+  assert.equal(missingOrigin.status, 403);
+  assert.equal((await db.query('SELECT count(*) FROM attempts')).rows[0].count, '0');
+
+  const own = await post(cookie);
+  assert.equal(own.status, 201);
+  const { recommendation } = await own.json();
+  const decision = '/api/recommendations/' + recommendation.recommendation_id + '/decision';
+  const decide = (path, identity) => api(path, {
+    method: 'PATCH', cookie: identity, requestOrigin: origin, body: { decision: 'accepted' },
+  });
+  assert.equal((await decide(decision)).status, 401);
+  const foreign = await decide(decision, second.cookie);
+  const missing = await decide('/api/recommendations/9223372036854775807/decision', second.cookie);
+  assert.equal(foreign.status, 404);
+  assert.equal(missing.status, 404);
+  assert.deepEqual(await foreign.json(), await missing.json());
+  assert.equal((await db.query('SELECT learner_decision FROM recommendations')).rows[0].learner_decision, 'pending');
+  const secondAttempt = await post(second.cookie);
+  assert.equal(secondAttempt.status, 201);
+  const { attempt_id: secondAttemptId } = await secondAttempt.json();
+  const { rows: [secondRow] } = await db.query('SELECT learner_id FROM attempts WHERE attempt_id = $1', [secondAttemptId]);
+  assert.equal(secondRow.learner_id, '9007199254740992');
+
+  assert.equal((await api('/api/auth/logout', { method: 'POST', cookie })).status, 403);
+  assert.equal((await decide(decision, cookie)).status, 200);
+  assert.equal((await decide(decision, second.cookie)).status, 404);
+  const alreadySignedIn = await api('/api/auth/login', { cookie });
+  assert.equal(alreadySignedIn.status, 303);
+  assert.equal(alreadySignedIn.headers.get('location'), '/courses');
+  assert.equal(alreadySignedIn.headers.get('set-cookie'), null);
+  // A stray callback while authenticated cannot create login state on this SID.
+  assert.equal((await api('/api/auth/callback', { cookie })).status, 401);
+  const closed = await api('/api/auth/logout', { method: 'POST', cookie, requestOrigin: origin });
+  assert.equal(closed.status, 303);
+  assert.match(closed.headers.get('set-cookie'), /assessor\.dev=;/);
+  assert.equal((await api('/api/auth/session', { cookie })).status, 401);
+  await db.query("UPDATE assessor_identities SET revoked_at = now() WHERE subject = 'second-assessor'");
+  assert.equal((await api('/api/courses', { cookie: second.cookie })).status, 401);
+  assert.equal((await signIn(origin, 'second-assessor')).status, 401);
+
+  const active = await signIn(origin);
+  // Two writes were charged to this assessor before logout. A new session
+  // retains the same quota because it is keyed by subject.
+  for (let i = 0; i < 28; i++) {
+    assert.equal((await api(attemptPath, {
+      method: 'POST', cookie: active.cookie, requestOrigin: origin, body: { exercise_id: 0 },
+    })).status, 400);
+  }
+  const limited = await post(active.cookie);
+  assert.equal(limited.status, 429);
+  assert.match(limited.headers.get('retry-after'), /^\d+$/);
+
+  await disableDatabase();
+  const unavailable = await api('/api/health');
+  assert.equal(unavailable.status, 503);
+  assert.deepEqual(await unavailable.json(), { status: 'error', message: 'Service unavailable' });
+
+  let status;
+  for (let i = 0; i < 121 && status !== 429; i++) status = (await api('/api/auth/callback')).status;
+  assert.equal(status, 429);
+});
+
+test('Assessor session expires at the ID token deadline even if its cookie is retained', async t => {
+  const { origin } = await startContractEnvironment(t, { idTokenLifetime: 4 });
+  const session = await signIn(origin);
+  assert.equal(session.status, 303);
+  const status = () => fetch(origin + '/api/auth/session', {
+    headers: { Cookie: session.cookie },
+  }).then(response => response.status);
+  assert.equal(await status(), 200);
+  await delay(4100);
+  assert.equal(await status(), 401);
+  const restart = await fetch(origin + '/api/auth/login', {
+    headers: { Cookie: session.cookie }, redirect: 'manual',
+  });
+  assert.equal(restart.status, 302);
+  assert.notEqual(restart.headers.get('set-cookie')?.split(';')[0], session.cookie);
 });

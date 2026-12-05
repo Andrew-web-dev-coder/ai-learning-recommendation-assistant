@@ -1,8 +1,10 @@
 
 import express from 'express';
-import cors from 'cors';
-import { pool } from './db';
-import { assessAnswer } from './assessment';
+import { configureAccess } from './access.ts';
+import type { ErrorRequestHandler } from 'express';
+import { pool } from './db.ts';
+import { assessAnswer } from './assessment.ts';
+import { saveDecision } from './recommendations.ts';
 
 const app = express();
 const PORT = Number(process.env.PORT ?? 3001);
@@ -11,13 +13,9 @@ const PORT = Number(process.env.PORT ?? 3001);
 // Middleware
 // ==========================================
 
-app.use(
-  cors({
-    origin: 'http://localhost:5173',
-  })
-);
-
-app.use(express.json());
+app.disable('x-powered-by');
+await configureAccess(app);
+app.use(express.json({ limit: '64kb', inflate: false }));
 
 // ==========================================
 // Helpers
@@ -50,22 +48,11 @@ async function courseExists(courseId: string): Promise<boolean> {
 
 app.get('/api/health', async (_req, res) => {
   try {
-    const result = await pool.query(
-      'SELECT current_database() AS database_name'
-    );
-
-    res.json({
-      status: 'ok',
-      database: result.rows[0].database_name,
-      message: 'Backend connected to PostgreSQL',
-    });
-  } catch (error) {
-    console.error('Database connection error:', error);
-
-    res.status(500).json({
-      status: 'error',
-      message: 'Database connection failed',
-    });
+    await pool.query('SELECT 1');
+    res.json({ status: 'ok' });
+  } catch {
+    console.error(JSON.stringify({ event: 'health_unavailable' }));
+    res.status(503).json({ status: 'error', message: 'Service unavailable' });
   }
 });
 
@@ -89,8 +76,8 @@ app.get('/api/courses', async (_req, res) => {
       status: 'ok',
       courses: result.rows,
     });
-  } catch (error) {
-    console.error('Failed to fetch courses:', error);
+  } catch {
+    console.error(JSON.stringify({ event: 'failed_to_fetch_courses' }));
 
     res.status(500).json({
       status: 'error',
@@ -140,8 +127,8 @@ app.get('/api/courses/:courseId/topics', async (req, res) => {
       course_id: courseId,
       topics: result.rows,
     });
-  } catch (error) {
-    console.error('Failed to fetch topics:', error);
+  } catch {
+    console.error(JSON.stringify({ event: 'failed_to_fetch_topics' }));
 
     res.status(500).json({
       status: 'error',
@@ -198,8 +185,8 @@ app.get('/api/courses/:courseId/exercises', async (req, res) => {
       course_id: courseId,
       exercises: result.rows,
     });
-  } catch (error) {
-    console.error('Failed to fetch exercises:', error);
+  } catch {
+    console.error(JSON.stringify({ event: 'failed_to_fetch_exercises' }));
 
     res.status(500).json({
       status: 'error',
@@ -214,12 +201,11 @@ app.get('/api/courses/:courseId/exercises', async (req, res) => {
 // ==========================================
 
 app.post('/api/attempts', async (req, res) => {
-  const { learner_id, exercise_id, submitted_answer } = req.body ?? {};
+  const { learner_id: claimedLearner, exercise_id, submitted_answer } = req.body ?? {};
 
   // Validate incoming request
   if (
-    !Number.isSafeInteger(learner_id) ||
-    learner_id <= 0 ||
+    (claimedLearner !== undefined && (!Number.isSafeInteger(claimedLearner) || claimedLearner <= 0)) ||
     !Number.isSafeInteger(exercise_id) ||
     exercise_id <= 0 ||
     typeof submitted_answer !== 'string' ||
@@ -234,9 +220,15 @@ app.post('/api/attempts', async (req, res) => {
     return;
   }
 
+  const learner_id: string = res.locals.learnerId;
+  if (claimedLearner !== undefined && String(claimedLearner) !== learner_id) {
+    res.status(403).json({ status: 'error', message: 'Learner does not match signed-in assessor' });
+    return;
+  }
+
   // Connect to PostgreSQL
-  const client = await pool.connect().catch((error) => {
-    console.error('Database connection error:', error);
+  const client = await pool.connect().catch(() => {
+    console.error(JSON.stringify({ event: 'database_connection_error' }));
     return null;
   });
 
@@ -248,6 +240,7 @@ app.post('/api/attempts', async (req, res) => {
     return;
   }
 
+  let discardClient = false;
   try {
     await client.query('BEGIN');
 
@@ -502,17 +495,20 @@ app.post('/api/attempts', async (req, res) => {
           savedRecommendation.rows[0].learner_decision,
       },
     });
-  } catch (error) {
-    await client.query('ROLLBACK').catch(console.error);
+  } catch {
+    await client.query('ROLLBACK').catch(() => {
+      discardClient = true;
+      console.error(JSON.stringify({ event: 'transaction_rollback_failed' }));
+    });
 
-    console.error('Failed to process attempt:', error);
+    console.error(JSON.stringify({ event: 'failed_to_process_attempt' }));
 
     res.status(500).json({
       status: 'error',
       message: 'Failed to process attempt',
     });
   } finally {
-    client.release();
+    client.release(discardClient);
   }
 });
 
@@ -544,34 +540,15 @@ app.patch('/api/recommendations/:recommendationId/decision', async (req, res) =>
   }
 
   try {
-    const result = await pool.query(
-      `UPDATE recommendations
-       SET learner_decision = $1
-       WHERE recommendation_id = $2
-         AND learner_decision = 'pending'
-       RETURNING
-         recommendation_id,
-         attempt_id,
-         learner_decision`,
-      [decision, recommendationId]
-    )
-
-    if (result.rowCount === 0) {
-      const existing = await pool.query(
-        `SELECT learner_decision
-         FROM recommendations
-         WHERE recommendation_id = $1`,
-        [recommendationId]
-      )
-
-      if (existing.rowCount === 0) {
-        res.status(404).json({
-          status: 'error',
-          message: 'Recommendation not found',
-        })
-        return
-      }
-
+    const result = await saveDecision(res.locals.learnerId, recommendationId, decision);
+    if (result.status === 'missing') {
+      res.status(404).json({
+        status: 'error',
+        message: 'Recommendation not found',
+      });
+      return;
+    }
+    if (result.status === 'decided') {
       res.status(409).json({
         status: 'error',
         message: 'Recommendation has already been decided',
@@ -582,10 +559,10 @@ app.patch('/api/recommendations/:recommendationId/decision', async (req, res) =>
     res.json({
       status: 'ok',
       message: 'Learner decision saved successfully',
-      recommendation: result.rows[0],
+      recommendation: result.recommendation,
     })
-  } catch (error) {
-    console.error('Failed to save learner decision:', error)
+  } catch {
+    console.error(JSON.stringify({ event: 'failed_to_save_learner_decision' }))
 
     res.status(500).json({
       status: 'error',
@@ -594,6 +571,16 @@ app.patch('/api/recommendations/:recommendationId/decision', async (req, res) =>
   }
 })
 
-app.listen(PORT, () => {
+const handleError: ErrorRequestHandler = (error, _req, res, next) => {
+  if (res.headersSent) return next(error);
+  const messages: Record<number, string> = {
+    400: 'Malformed request', 413: 'Request body too large', 415: 'Unsupported request encoding',
+  };
+  const status = Object.hasOwn(messages, error.status) ? error.status : 500;
+  if (status === 500) console.error(JSON.stringify({ event: 'request_failed' }));
+  res.status(status).json({ status: 'error', message: messages[status] ?? 'Request failed' });
+};
+app.use(handleError);
+app.listen(PORT, '127.0.0.1', () => {
   console.log(`Backend running at http://localhost:${PORT}`);
 });

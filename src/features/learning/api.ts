@@ -5,8 +5,6 @@ import { isRecord, normalizeApiError, unexpectedResponse, type ApiError } from '
 
 interface Health {
   status: 'ok'
-  database: string
-  message: string
 }
 
 export interface Course {
@@ -66,9 +64,8 @@ interface SaveDecision {
 
 type CourseCollection<T extends string, Item> = { status: 'ok'; course_id: string } & Record<T, Item[]>
 
-const demoLearnerId = 1
 const fetchApi = fetchBaseQuery({
-  baseUrl: import.meta.env.VITE_API_URL ?? 'http://localhost:3001',
+  baseUrl: globalThis.location?.origin,
   responseHandler: 'content-type',
   timeout: 12_000,
 })
@@ -139,7 +136,7 @@ export const learningApi = createApi({
           url: '/api/attempts',
           method: 'POST',
           redirect: 'error',
-          body: { learner_id: demoLearnerId, exercise_id: Number(exerciseId), submitted_answer: answer },
+          body: { exercise_id: Number(exerciseId), submitted_answer: answer },
         })
         if (result.error) return { error: result.error }
         const status = result.meta?.response?.status

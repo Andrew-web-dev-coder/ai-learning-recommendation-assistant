@@ -2,13 +2,13 @@
   "openapi": "3.0.3",
   "info": {
     "title": "AI Learning Recommendation Assistant API",
-    "version": "0.1.0",
-    "description": "REST API for the database-backed educational MVP. PostgreSQL BIGINT response IDs are decimal strings. Attempt request IDs are positive JSON safe integers. The API is unauthenticated. Route handlers return JSON. The default Express error handler can return HTML for parser and routing errors."
+    "version": "0.2.0",
+    "description": "Same-origin assessment API. Signed-in assessors act as the synthetic learner mapped to their identity. PostgreSQL BIGINT response IDs are decimal strings."
   },
   "servers": [
     {
-      "url": "http://localhost:3001",
-      "description": "Local Express backend"
+      "url": "/",
+      "description": "Same-origin application"
     }
   ],
   "tags": [
@@ -35,22 +35,20 @@
         "summary": "Check backend and PostgreSQL connectivity",
         "responses": {
           "200": {
-            "description": "Database connection successful",
+            "description": "Service ready",
             "content": {
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/HealthResponse"
                 },
                 "example": {
-                  "status": "ok",
-                  "database": "learning_db",
-                  "message": "Backend connected to PostgreSQL"
+                  "status": "ok"
                 }
               }
             }
           },
-          "500": {
-            "description": "Database connection failed",
+          "429": {
+            "description": "Request quota exceeded",
             "content": {
               "application/json": {
                 "schema": {
@@ -58,12 +56,35 @@
                 },
                 "example": {
                   "status": "error",
-                  "message": "Database connection failed"
+                  "message": "Too many requests"
+                }
+              }
+            },
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "integer"
+                },
+                "description": "Seconds to wait before retrying"
+              }
+            }
+          },
+          "503": {
+            "description": "Service unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "status": "error",
+                  "message": "Service unavailable"
                 }
               }
             }
           }
-        }
+        },
+        "security": []
       }
     },
     "/api/courses": {
@@ -92,6 +113,42 @@
                     }
                   ]
                 }
+              }
+            }
+          },
+          "401": {
+            "description": "No active authorized assessor session",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "status": "error",
+                  "message": "Sign-in required"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Request quota exceeded",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "status": "error",
+                  "message": "Too many requests"
+                }
+              }
+            },
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "integer"
+                },
+                "description": "Seconds to wait before retrying"
               }
             }
           },
@@ -157,7 +214,7 @@
             }
           },
           "400": {
-            "description": "Invalid course ID; Express may also return an HTML 400 before the route handler.",
+            "description": "Invalid parameters or malformed request.",
             "content": {
               "application/json": {
                 "schema": {
@@ -167,11 +224,19 @@
                   "status": "error",
                   "message": "Invalid course ID"
                 }
-              },
-              "text/html": {
+              }
+            }
+          },
+          "401": {
+            "description": "No active authorized assessor session",
+            "content": {
+              "application/json": {
                 "schema": {
-                  "type": "string",
-                  "description": "Default Express error page. Its content varies with the runtime environment."
+                  "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "status": "error",
+                  "message": "Sign-in required"
                 }
               }
             }
@@ -187,6 +252,28 @@
                   "status": "error",
                   "message": "Course not found"
                 }
+              }
+            }
+          },
+          "429": {
+            "description": "Request quota exceeded",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "status": "error",
+                  "message": "Too many requests"
+                }
+              }
+            },
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "integer"
+                },
+                "description": "Seconds to wait before retrying"
               }
             }
           },
@@ -254,7 +341,7 @@
             }
           },
           "400": {
-            "description": "Invalid course ID; Express may also return an HTML 400 before the route handler.",
+            "description": "Invalid parameters or malformed request.",
             "content": {
               "application/json": {
                 "schema": {
@@ -264,11 +351,19 @@
                   "status": "error",
                   "message": "Invalid course ID"
                 }
-              },
-              "text/html": {
+              }
+            }
+          },
+          "401": {
+            "description": "No active authorized assessor session",
+            "content": {
+              "application/json": {
                 "schema": {
-                  "type": "string",
-                  "description": "Default Express error page. Its content varies with the runtime environment."
+                  "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "status": "error",
+                  "message": "Sign-in required"
                 }
               }
             }
@@ -284,6 +379,28 @@
                   "status": "error",
                   "message": "Course not found"
                 }
+              }
+            }
+          },
+          "429": {
+            "description": "Request quota exceeded",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "status": "error",
+                  "message": "Too many requests"
+                }
+              }
+            },
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "integer"
+                },
+                "description": "Seconds to wait before retrying"
               }
             }
           },
@@ -311,7 +428,7 @@
           "Assessment"
         ],
         "summary": "Assess an answer and create an attempt and optional recommendation",
-        "description": "Assessment matches predefined variants for exercise IDs 1 (Python) and 2 (Lithuanian). A correct answer saves an attempt with no recommendation. An incorrect answer saves the attempt and pending recommendation together. An uncertain result or missing required rule configuration returns 422 and rolls back the transaction. Each accepted submission creates a new attempt. This operation does not deduplicate requests.",
+        "description": "Assessment matches predefined variants for exercise IDs 1 (Python) and 2 (Lithuanian). A correct answer saves an attempt with no recommendation. An incorrect answer saves the attempt and pending recommendation together. An uncertain result or missing required rule configuration returns 422 and rolls back the transaction. Each accepted submission creates a new attempt. This operation does not deduplicate requests. Requires an Origin header matching the application origin.",
         "requestBody": {
           "required": true,
           "content": {
@@ -323,7 +440,6 @@
                 "pythonCorrect": {
                   "summary": "Python correct answer",
                   "value": {
-                    "learner_id": 1,
                     "exercise_id": 1,
                     "submitted_answer": "i need to convert the string into an integer"
                   }
@@ -331,7 +447,6 @@
                 "pythonMisconception": {
                   "summary": "Python misconception → Type Conversion",
                   "value": {
-                    "learner_id": 1,
                     "exercise_id": 1,
                     "submitted_answer": "python automatically converts strings to integers"
                   }
@@ -339,7 +454,6 @@
                 "lithuanianCorrect": {
                   "summary": "Lithuanian correct answer",
                   "value": {
-                    "learner_id": 1,
                     "exercise_id": 2,
                     "submitted_answer": "aš einu į mokyklą"
                   }
@@ -347,7 +461,6 @@
                 "lithuanianMisconception": {
                   "summary": "Lithuanian misconception → Accusative Case",
                   "value": {
-                    "learner_id": 1,
                     "exercise_id": 2,
                     "submitted_answer": "mokykla is correct"
                   }
@@ -355,7 +468,7 @@
               }
             }
           },
-          "description": "Examples assume a freshly initialized reference database. Look up the learner ID and verify the seeded prompts and classifier IDs before using them."
+          "description": "Examples use the seeded exercise IDs. The server derives learner ownership from the assessor session."
         },
         "responses": {
           "201": {
@@ -426,7 +539,7 @@
             }
           },
           "400": {
-            "description": "Invalid learner_id, exercise_id or submitted_answer; Express may also return an HTML 400 before the route handler.",
+            "description": "Invalid parameters or malformed request.",
             "content": {
               "application/json": {
                 "schema": {
@@ -436,11 +549,33 @@
                   "status": "error",
                   "message": "Invalid learner_id, exercise_id or submitted_answer"
                 }
-              },
-              "text/html": {
+              }
+            }
+          },
+          "401": {
+            "description": "No active authorized assessor session",
+            "content": {
+              "application/json": {
                 "schema": {
-                  "type": "string",
-                  "description": "Default Express error page. Its content varies with the runtime environment."
+                  "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "status": "error",
+                  "message": "Sign-in required"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Origin rejected or claimed learner differs from the signed-in learner",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "status": "error",
+                  "message": "Invalid request origin"
                 }
               }
             }
@@ -470,23 +605,29 @@
             }
           },
           "413": {
-            "description": "JSON body exceeds the default Express parser limit of 100 KiB (102,400 bytes). The handler-level answer length limit instead returns JSON HTTP 400.",
+            "description": "JSON body exceeds 64 KiB",
             "content": {
-              "text/html": {
+              "application/json": {
                 "schema": {
-                  "type": "string",
-                  "description": "Default Express error page. Its content varies with the runtime environment."
+                  "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "status": "error",
+                  "message": "Request body too large"
                 }
               }
             }
           },
           "415": {
-            "description": "Unsupported JSON charset or content encoding rejected by Express middleware.",
+            "description": "Unsupported JSON charset or content encoding",
             "content": {
-              "text/html": {
+              "application/json": {
                 "schema": {
-                  "type": "string",
-                  "description": "Default Express error page. Its content varies with the runtime environment."
+                  "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "status": "error",
+                  "message": "Unsupported request encoding"
                 }
               }
             }
@@ -536,6 +677,28 @@
               }
             }
           },
+          "429": {
+            "description": "Request quota exceeded",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "status": "error",
+                  "message": "Too many requests"
+                }
+              }
+            },
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "integer"
+                },
+                "description": "Seconds to wait before retrying"
+              }
+            }
+          },
           "500": {
             "description": "Database connection could not be acquired or attempt processing failed",
             "content": {
@@ -570,7 +733,7 @@
           "Recommendations"
         ],
         "summary": "Accept or reject a pending recommendation",
-        "description": "Updates an existing recommendation only while its decision is pending. Any subsequent decision on that recommendation returns 409.",
+        "description": "Updates an existing recommendation only while its decision is pending. Any subsequent decision on that recommendation returns 409. Requires an Origin header matching the application origin.",
         "parameters": [
           {
             "name": "recommendationId",
@@ -643,7 +806,7 @@
             }
           },
           "400": {
-            "description": "Invalid recommendation ID or decision; Express may also return an HTML 400 before the route handler.",
+            "description": "Invalid parameters or malformed request.",
             "content": {
               "application/json": {
                 "schema": {
@@ -663,11 +826,33 @@
                     }
                   }
                 }
-              },
-              "text/html": {
+              }
+            }
+          },
+          "401": {
+            "description": "No active authorized assessor session",
+            "content": {
+              "application/json": {
                 "schema": {
-                  "type": "string",
-                  "description": "Default Express error page. Its content varies with the runtime environment."
+                  "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "status": "error",
+                  "message": "Sign-in required"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The Origin header must match the configured application origin",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "status": "error",
+                  "message": "Invalid request origin"
                 }
               }
             }
@@ -701,24 +886,52 @@
             }
           },
           "413": {
-            "description": "JSON body exceeds the default Express parser limit of 100 KiB (102,400 bytes).",
+            "description": "JSON body exceeds 64 KiB",
             "content": {
-              "text/html": {
+              "application/json": {
                 "schema": {
-                  "type": "string",
-                  "description": "Default Express error page. Its content varies with the runtime environment."
+                  "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "status": "error",
+                  "message": "Request body too large"
                 }
               }
             }
           },
           "415": {
-            "description": "Unsupported JSON charset or content encoding rejected by Express middleware.",
+            "description": "Unsupported JSON charset or content encoding",
             "content": {
-              "text/html": {
+              "application/json": {
                 "schema": {
-                  "type": "string",
-                  "description": "Default Express error page. Its content varies with the runtime environment."
+                  "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "status": "error",
+                  "message": "Unsupported request encoding"
                 }
+              }
+            }
+          },
+          "429": {
+            "description": "Request quota exceeded",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "status": "error",
+                  "message": "Too many requests"
+                }
+              }
+            },
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "integer"
+                },
+                "description": "Seconds to wait before retrying"
               }
             }
           },
@@ -732,6 +945,278 @@
                 "example": {
                   "status": "error",
                   "message": "Failed to save learner decision"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/auth/login": {
+      "get": {
+        "operationId": "beginSignIn",
+        "security": [],
+        "responses": {
+          "302": {
+            "description": "Redirect to identity provider",
+            "headers": {
+              "Location": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "303": {
+            "description": "An active assessor session already exists. Redirect to the courses page.",
+            "headers": {
+              "Location": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Request quota exceeded",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "status": "error",
+                  "message": "Too many requests"
+                }
+              }
+            },
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "integer"
+                },
+                "description": "Seconds to wait before retrying"
+              }
+            }
+          },
+          "500": {
+            "description": "Unexpected server error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "status": "error",
+                  "message": "Request failed"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/auth/callback": {
+      "get": {
+        "operationId": "completeSignIn",
+        "security": [],
+        "description": "OIDC authorization response. Validates state, nonce, PKCE and ID token before creating a session.",
+        "responses": {
+          "303": {
+            "description": "Signed in",
+            "headers": {
+              "Location": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "OIDC sign-in rejected",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "status": "error",
+                  "message": "Sign-in failed"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Request quota exceeded",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "status": "error",
+                  "message": "Too many requests"
+                }
+              }
+            },
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "integer"
+                },
+                "description": "Seconds to wait before retrying"
+              }
+            }
+          },
+          "500": {
+            "description": "Unexpected server error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "status": "error",
+                  "message": "Request failed"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/auth/logout": {
+      "post": {
+        "operationId": "signOut",
+        "security": [],
+        "description": "Requires the same-origin Origin header. Destroys the application session and clears its cookie.",
+        "responses": {
+          "303": {
+            "description": "Signed out",
+            "headers": {
+              "Location": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The Origin header must match the configured application origin",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "status": "error",
+                  "message": "Invalid request origin"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Request quota exceeded",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "status": "error",
+                  "message": "Too many requests"
+                }
+              }
+            },
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "integer"
+                },
+                "description": "Seconds to wait before retrying"
+              }
+            }
+          },
+          "500": {
+            "description": "Unexpected server error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "status": "error",
+                  "message": "Request failed"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/auth/session": {
+      "get": {
+        "operationId": "getAssessorSession",
+        "responses": {
+          "200": {
+            "description": "Authorized session",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HealthResponse"
+                },
+                "example": {
+                  "status": "ok"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No active authorized assessor session",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "status": "error",
+                  "message": "Sign-in required"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Request quota exceeded",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "status": "error",
+                  "message": "Too many requests"
+                }
+              }
+            },
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "integer"
+                },
+                "description": "Seconds to wait before retrying"
+              }
+            }
+          },
+          "500": {
+            "description": "Unexpected server error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "status": "error",
+                  "message": "Request failed"
                 }
               }
             }
@@ -762,10 +1247,9 @@
       },
       "HealthResponse": {
         "type": "object",
+        "additionalProperties": false,
         "required": [
-          "status",
-          "database",
-          "message"
+          "status"
         ],
         "properties": {
           "status": {
@@ -773,12 +1257,6 @@
             "enum": [
               "ok"
             ]
-          },
-          "database": {
-            "type": "string"
-          },
-          "message": {
-            "type": "string"
           }
         }
       },
@@ -942,7 +1420,6 @@
       "AttemptRequest": {
         "type": "object",
         "required": [
-          "learner_id",
           "exercise_id",
           "submitted_answer"
         ],
@@ -951,7 +1428,7 @@
             "type": "integer",
             "minimum": 1,
             "maximum": 9007199254740991,
-            "description": "Caller-supplied ID of an existing learner. Send as a JSON number."
+            "description": "Optional legacy positive safe integer. If present, it must match the authenticated learner."
           },
           "exercise_id": {
             "type": "integer",
@@ -1205,6 +1682,19 @@
           }
         }
       }
+    },
+    "securitySchemes": {
+      "assessorSession": {
+        "type": "apiKey",
+        "in": "cookie",
+        "name": "__Host-assessor",
+        "description": "HttpOnly session cookie established through OIDC. Loopback development uses assessor.dev."
+      }
     }
-  }
+  },
+  "security": [
+    {
+      "assessorSession": []
+    }
+  ]
 }

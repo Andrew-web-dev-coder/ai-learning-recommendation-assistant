@@ -1,49 +1,26 @@
-# API security and privacy
+# Assessor access and privacy
 
-## Current behavior and controls
+The project owner approved individual assessor access and synthetic-only data before implementation. Each invited identity can use both learning tracks and act as its assigned learner. Catalog, session status and learner operations require an active mapping. Public readiness, login initiation and the OIDC callback are available without an authenticated session. There is no assessor admin role, learner selector or learner history endpoint. [AND-12 approval](https://linear.app/andrei-yeudakimau/issue/AND-12/be-02-establish-a-safe-assessor-access-model#comment-69d341e9-51c4-40eb-beea-dd3ba2be13c9) · [AND-11 audit](../BACKEND_ASSESSMENT_AUDIT.md)
 
-| Area | Implementation and limitations |
-| --- | --- |
-| Identity and authorization | The API has no authentication, sessions or authorization. The attempt handler checks whether the caller-supplied `learner_id` exists. A caller can submit under another learner's ID, and anyone with API access and a pending recommendation ID can decide it. The frontend's fixed demo learner ID is a convention. |
-| Validation | The route handlers validate path IDs as positive decimal BIGINTs, attempt body IDs as positive safe integers, answer text as nonblank and at most 5,000 UTF-16 code units, and decisions as exactly `accepted` or `rejected`. They check the referenced learner and active exercise before saving the attempt. |
-| SQL injection protection | [Route SQL](../../server/index.ts) binds request-controlled values as PostgreSQL query parameters (`$1`, `$2`, etc.). Query text and identifiers are fixed in the handlers. |
-| CORS | Express configures `Access-Control-Allow-Origin` for `http://localhost:5173`. This controls which browser origin can read cross-origin responses. Direct HTTP clients can reach the API independently of CORS. |
-| Configuration | [Database configuration](../../server/db.ts) reads `DB_HOST`, `DB_PORT`, `DB_USER`, `DB_PASSWORD` and `DB_NAME` from the process environment and loads a local `.env` via dotenv. The Express listener uses `PORT`. Keep actual credentials in the local ignored environment file or an environment-specific secret store. Keep them out of Vite variables, committed files and logs. |
-| Data and logs | PostgreSQL stores the original answer text, learner linkage, timestamps and recommendation decisions. Use synthetic learner codes and answer text in demos. Free text can contain personal information. Restrict database and log access. The health route exposes the database name and backend errors can be written to server logs. |
+## Identity, authorization and sessions
 
-The demo assumes a trusted local environment. Application-level TLS, request rate limiting, retention and deletion policies, and a security audit trail are absent. The server calls `app.listen(PORT)` without an explicit host, so restrict access at the network boundary when running it.
+- The backend uses OpenID Connect discovery and Authorization Code with S256 PKCE, random state and nonce. It establishes a fresh session after validating the ID token, including issuer, audience, expiry and signature. The login transaction has its own anonymous session identifier and expires after five minutes. An already authorized assessor visiting the login endpoint is redirected to Courses without changing their session. The callback checks that its login transaction still exists before creating a fresh authenticated session. Browser JavaScript receives neither OIDC tokens nor the session ID. The backend does not persist access, refresh or ID tokens.
+- The configured issuer and verified subject resolve to an active `assessor_identities` row on each authenticated request. Migration 003 adds these mappings without changing existing attempts or recommendations. Operators provision one identity per synthetic learner. Use parameterized administration tools and obtain the exact issuer and client-specific subject from the approved identity provider. Set `revoked_at` on the mapping to block subsequent requests and disable the provider account when appropriate. Keep revoked mappings revoked until outstanding sessions have expired.
+- The server writes the signed-in learner's ID to attempts. A legacy `learner_id` is optional and a different value receives 403. Recommendation decisions check both pending state and attempt ownership in one conditional SQL update. The fallback lookup is also owner-scoped. Missing and foreign recommendations receive the same 404. An already-decided owned recommendation receives 409.
+- Outside loopback development the app and issuer must use HTTPS. The app session cookie is host-only, HttpOnly, Secure and SameSite=Lax. Sessions expire within 30 minutes and no later than the ID token. Strict Origin checks on unsafe API methods protect writes and logout from CSRF. State and nonce protect the OIDC callback. API responses use `Cache-Control: no-store`.
+- Sign out posts to the same origin, destroys the server session and clears the cookie. The provider may retain its own session. The next app sign-in requests fresh authentication with `prompt=login`. Provider-wide sign-out and federated back-channel logout are outside the current model.
 
-## Trust boundaries and ownership
+## HTTP and operational controls
 
-```mermaid
-flowchart LR
-    subgraph Clients["Caller-controlled environment"]
-        Browser["React browser client"]
-        Direct["Direct HTTP client"]
-    end
-    subgraph Backend["Backend process"]
-        API["Express input checks and routes"]
-        Pool["PostgreSQL connection pool"]
-        API --> Pool
-    end
-    subgraph Storage["Database boundary"]
-        DB[("PostgreSQL")]
-    end
-    Browser -->|"Local HTTP"| API
-    Direct -->|"Local HTTP"| API
-    Pool -->|"Database credentials and bound SQL values"| DB
-```
+Mount the UI and `/api` on one HTTPS origin. Vite proxies local API traffic. In a future deployment the TLS proxy must overwrite forwarded headers, redact callback query strings from access logs, and keep the Express listener private. Leave dependency debug logging disabled for session and OIDC components. Configure `TRUSTED_PROXY_IP` only for the loopback proxy. Express binds to 127.0.0.1. Cross-origin API access is disabled.
 
-The API trusts caller-supplied inputs only after validating their shape and referenced rows. Those checks establish that objects exist. The demo learner ID is a frontend convention and provides no proof of identity. The decision handler updates by recommendation ID and pending status. It does not check the relationship from recommendation to attempt to learner. In a multi-user deployment these gaps would create broken object-level authorization (BOLA) risks for learner records. Numeric IDs are references, and CORS and validation serve different purposes from ownership enforcement.
+The defaults are 120 API requests per minute per client IP and 30 attempt or decision writes per minute per assessor. A limited request receives 429 and `Retry-After`. The uncompressed JSON cap is 64 KiB, and answers are limited to 5,000 UTF-16 code units. Compressed request bodies are rejected. Readiness runs a real PostgreSQL query and returns only a generic 200 or 503 payload. The pool is capped at ten connections with a three-second connection timeout, five-second SQL statement timeout and ten-second idle transaction timeout.
 
-Use the local MVP within a trusted workstation or restricted development network. Keep PostgreSQL private, restrict the backend listener with the host or network boundary, and avoid public tunnels. Keep real database credentials in a local ignored environment file or managed secrets store. Give runtime and migration roles separate privileges in a future deployment. Avoid real learner data in reference seeds, examples and test environments. Free-text answers can contain sensitive information. Restrict access, minimize collected text, and define retention and deletion before enrolling real learners.
+Keep PostgreSQL private. Use verified TLS for database connections across untrusted networks and a trusted CA. Use separate migration and runtime roles. Grant the runtime role SELECT on the identity mapping and read-only catalog tables, the required SELECT and INSERT on attempts and recommendations, and UPDATE of the recommendation decision column. Grant required sequence usage for inserts. Reserve mapping management and schema changes for authorized operators. Keep database and OIDC credentials and the session secret in an ignored local environment file or a deployment secret store. Keep them out of Vite variables, source control, CLI arguments and logs. Rotate credentials according to the host's secret management policy.
 
-## Proposed authentication and authorization
+## Data handling and release limits
 
-1. Use an OpenID Connect provider with OAuth 2.0 Authorization Code and PKCE for the browser. Map the verified issuer and subject to a learner record on the server. Derive learner identity from that mapping for write operations.
-2. Use short-lived access tokens with a defined audience and expiration. Validate issuer, audience, signature, allowed algorithm and expiry before route handling. Plan key rotation, recovery after expiry, and refresh-token rotation and revocation where the provider supports them. Keep tokens out of URLs and logs. If a browser backend manages sessions, use secure, HttpOnly cookies and define CSRF protection.
-3. Require authentication for learner writes. Permit catalog reads only if the catalog policy allows public access. Keep detailed database health behind an operator boundary and use a minimal public readiness response if needed.
-4. For a decision, resolve the recommendation's attempt owner and include that ownership predicate in the same conditional UPDATE as the pending-state predicate. Scope any future history or reconciliation reads to the same learner mapping. Review whether unauthorized object access should return 403 or a consistent 404 to avoid disclosing object existence. Define 401 and token expiry behavior in the future contract.
-5. Require HTTPS at the deployment boundary and protect database transport on untrusted networks. Add scoped database permissions, secret rotation, rate limits and audit events that omit answer content. See [rate-limit and retry policy proposals](API_DESIGN.md#rate-limiting).
-
-Any future deployment must decide who can access learner data and for how long. Define retention and deletion procedures, ownership test coverage and incident response before shared use. A future LLM design would require a separate review of data sent to external services.
+- Use a separate assessment database seeded with synthetic records. Ask assessors to submit synthetic answers. Original free text is retained in PostgreSQL for the learning workflow and can contain sensitive data if entered. Restrict database and log access, and exclude answer text, tokens, connection strings and SQL exception details from diagnostics.
+- The assessment operator revokes the mappings after the assessment window and resets the synthetic database. Real learner data needs an approved retention and deletion policy before enrolment.
+- Sessions and limit counters are process-local. Restart signs users out and resets limits. The bounded session store can evict sessions under load. A multi-instance deployment needs shared stores, validated proxy configuration and gateway limits. Shared client IPs consume the same IP quota. An in-flight authorized operation can finish after revocation.
+- Operator configuration, production TLS and database grants need verification in the deployment issue. The local identity provider is a loopback-only development tool with passwordless synthetic sign-in. Keep it off shared networks and out of production. The separate ORM, service architecture, coverage and external deployment findings remain tracked in the audit. [Stage 3 findings](../BACKEND_ASSESSMENT_AUDIT.md)

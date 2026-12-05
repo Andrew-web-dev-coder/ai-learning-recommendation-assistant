@@ -40,7 +40,7 @@ The diagnostic and result select only the current pair's workflow entry. A memoi
 | `submitAttempt` | POST `/api/attempts` | Answer thunk. Converts the validated exercise ID to a positive safe integer only at the POST boundary. |
 | `saveDecision` | PATCH `/api/recommendations/{recommendationId}/decision` | Decision thunk. Sends the requested enum and verifies the confirmed attempt ID, recommendation ID and decision. |
 
-The service uses the existing public `VITE_API_URL` configuration and synthetic learner ID. The endpoint types reflect the contract. The base query checks the response envelope, distinguishes JSON from text or HTML, and normalizes errors. Writes additionally verify the expected HTTP success status and confirmation payload before updating the workflow. Read payload fields are typed from the contract. Full runtime validation of all read properties is outside this change. [Service](../../src/features/learning/api.ts) · [Error normalization](../../src/features/learning/apiErrors.ts) · [API integration guide](../api/README.md#endpoints)
+The service uses the same-origin API. The backend derives the synthetic learner from the assessor session. The endpoint types reflect the contract. The base query checks the response envelope, distinguishes JSON from text or HTML, and normalizes errors. Writes additionally verify the expected HTTP success status and confirmation payload before updating the workflow. Read payload fields are typed from the contract. Full runtime validation of all read properties is outside this change. [Service](../../src/features/learning/api.ts) · [Error normalization](../../src/features/learning/apiErrors.ts) · [API integration guide](../api/README.md#endpoints)
 
 ## Cache and query lifecycle
 

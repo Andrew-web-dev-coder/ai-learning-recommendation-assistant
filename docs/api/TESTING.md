@@ -24,7 +24,7 @@ CONTRACT_DB_URL=postgresql://contract:local_contract_only@127.0.0.1:55432/postgr
 docker stop api-contract-postgres
 ```
 
-Repeat the readiness command until it reports `accepting connections`. In PowerShell, set `$env:CONTRACT_DB_URL = 'postgresql://contract:local_contract_only@127.0.0.1:55432/postgres'` before `npm run test:contract`, then remove it with `Remove-Item Env:CONTRACT_DB_URL`. Use a dedicated local or CI service with permission to create and drop its own databases. The [test harness](../../tests/contract-environment.mjs) requires an explicit loopback URL to the service maintenance database. It creates a uniquely named database from `template0`, loads the initial schema, indexes and reference seed, starts the existing API with that database, and verifies readiness and database identity. Only the database created by the current invocation receives fixture mutations or cleanup. Run the full suite because later scenarios use fixture IDs discovered earlier. The test process terminates its backend and drops its database on normal exit, including test assertion failures. The disposable container removes any leftover databases if execution is interrupted.
+Repeat the readiness command until it reports `accepting connections`. In PowerShell, set `$env:CONTRACT_DB_URL = 'postgresql://contract:local_contract_only@127.0.0.1:55432/postgres'` before `npm run test:contract`, then remove it with `Remove-Item Env:CONTRACT_DB_URL`. Use a dedicated local or CI service with permission to create and drop its own databases. The [test harness](../../tests/contract-environment.mjs) requires an explicit loopback URL to the service maintenance database. It creates a uniquely named database from `template0`, loads the schema, indexes, identity migration and reference seed, provisions synthetic mappings, starts a loopback OIDC provider and Express, and verifies readiness and database identity. Only the database created by the current invocation receives fixture mutations or cleanup. Run the full suite because later scenarios use fixture IDs discovered earlier. The test process terminates its backend and drops its database on normal exit, including test assertion failures. The disposable container removes any leftover databases if execution is interrupted.
 
 ## Scenario coverage
 
@@ -33,7 +33,9 @@ Repeat the readiness command until it reports `accepting connections`. In PowerS
 - Acceptance, rejection, repeats and competing decisions validate 200/409, matching database state and the pending-only update.
 - Input and reference checks exercise ID boundaries, unsafe numeric input, empty and whitespace text, UTF-16 size limits, missing course, learner, exercise or recommendation, inactive exercises and invalid decisions.
 - Uncertainty and absent assessment, category or recommendation rules validate distinct 422 payloads and unchanged row counts. A fixture constraint forces a recommendation insert failure to verify the 500 rollback path.
-- Middleware checks validate HTML 400, 413 and 415 responses. Body text is environment-dependent.
+- Middleware checks validate sanitized JSON 400, 413 and 415 responses.
+- Access cases verify OIDC state validation, unmapped and revoked identities, anonymous writes, CSRF, cross-learner decisions, logout invalidation, both request quotas and sanitized 503 readiness failures.
+- Run `npx playwright install chromium` and `npm run test:e2e` with the same `CONTRACT_DB_URL` for browser checks. The browser suite uses the same local OIDC and live PostgreSQL harness and includes browser sign-in and logout.
 
 ## CI and interpreting output
 
@@ -46,4 +48,4 @@ The [workflow](../../.github/workflows/ci.yml) retains its independent OpenAPI, 
 - **Wrong HTTP status or media:** check the request, parser behavior and applicable handler. Compare the returned response with OpenAPI before modifying assertions.
 - **Unexpected uncertain result:** use a fresh reference seed. The classifier's Python and Lithuanian exercise IDs are 1 and 2, and matching is deterministic.
 
-The automated suite covers one induced database exception, plus normal database-backed behavior. It does not induce every route's connection failure, deployment-level proxy errors, load, browser rendering or arbitrary network disconnection at commit time. For a manual connection-failure check, start a separate backend process on an unused API port with `DB_HOST=127.0.0.1` and a confirmed unused `DB_PORT`. Check `GET /api/health` and a structurally valid `POST /api/attempts`. Both should return JSON 500 with `Database connection failed`. Stop that process afterward. Pagination, rate limiting, authentication and idempotency-key proposals are outside the runtime contract.
+The suites exercise a real provider, Express and disposable PostgreSQL over loopback. Production TLS, proxy behavior, external provider configuration, load and arbitrary network disconnections at commit time remain outside this verification.

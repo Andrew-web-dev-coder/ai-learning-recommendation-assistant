@@ -1,30 +1,20 @@
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
-import { randomUUID } from 'node:crypto';
-import { once } from 'node:events';
+import { randomBytes, randomUUID } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
-import { createServer } from 'node:net';
 import { setTimeout as delay } from 'node:timers/promises';
 import pg from 'pg';
+import { availablePort, startLocalOidc } from './local-oidc.mjs';
 
 const root = new URL('../', import.meta.url);
 const migrations = [
   'database/migrations/001_initial_schema.sql',
   'database/migrations/002_indexes.sql',
+  'database/migrations/003_assessor_identities.sql',
   'database/seeds/001_reference_data.sql',
 ];
 
-async function availablePort() {
-  const listener = createServer();
-  listener.listen(0, '127.0.0.1');
-  await once(listener, 'listening');
-  const { port } = listener.address();
-  listener.close();
-  await once(listener, 'close');
-  return port;
-}
-
-export async function startContractEnvironment(context) {
+export async function startContractEnvironment(context, { frontendPort, writeLimit = 30, idTokenLifetime } = {}) {
   const input = process.env.CONTRACT_DB_URL;
   assert(input, 'Set CONTRACT_DB_URL for the disposable PostgreSQL service. See docs/api/TESTING.md.');
   const url = new URL(input);
@@ -44,6 +34,7 @@ export async function startContractEnvironment(context) {
   let created = false;
   let db;
   let server;
+  let oidc;
   let serverClosed;
   let serverLog = '';
   context.after(async () => {
@@ -52,6 +43,7 @@ export async function startContractEnvironment(context) {
         server.kill();
         await serverClosed;
       }
+      await oidc?.close();
       await db?.end();
     } finally {
       try {
@@ -77,10 +69,22 @@ export async function startContractEnvironment(context) {
 
   const port = await availablePort();
   const origin = `http://127.0.0.1:${port}`;
+  const appOrigin = frontendPort ? `http://127.0.0.1:${frontendPort}` : origin;
+  const clientId = 'assessment';
+  const clientSecret = randomBytes(32).toString('base64url');
+  oidc = await startLocalOidc({ port: await availablePort(), appOrigin, clientId, clientSecret, idTokenLifetime });
+  await db.query(`INSERT INTO learners (learner_id, learner_code) OVERRIDING SYSTEM VALUE
+    VALUES (9007199254740992, 'DEMO_LEARNER_002')`);
+  await db.query(`INSERT INTO assessor_identities (issuer, subject, learner_id)
+    SELECT $1, CASE learner_code WHEN 'DEMO_LEARNER_001' THEN 'demo-assessor' ELSE 'second-assessor' END, learner_id
+    FROM learners WHERE learner_code IN ('DEMO_LEARNER_001', 'DEMO_LEARNER_002')`, [oidc.issuer]);
   server = spawn(process.execPath, ['--import', 'tsx', 'server/index.ts'], {
     cwd: root,
     env: {
-      ...process.env, NODE_ENV: 'production', PORT: String(port),
+      ...process.env, NODE_ENV: 'development', PORT: String(port),
+      APP_ORIGIN: appOrigin, OIDC_ISSUER: oidc.issuer, OIDC_CLIENT_ID: clientId,
+      OIDC_CLIENT_SECRET: clientSecret, SESSION_SECRET: randomBytes(32).toString('base64url'),
+      TRUSTED_PROXY_IP: '', DB_TLS: '', API_WRITE_LIMIT: String(writeLimit), API_IP_LIMIT: '120',
       DB_HOST: config.host, DB_PORT: String(config.port), DB_USER: config.user,
       DB_PASSWORD: config.password, DB_NAME: database,
     },
@@ -99,8 +103,14 @@ export async function startContractEnvironment(context) {
       const response = await fetch(origin + '/api/health', { signal: AbortSignal.timeout(1000) })
         .catch(() => null);
       if (response?.ok) {
-        assert.equal((await response.json()).database, database);
-        return { db, origin, database };
+        assert.deepEqual(await response.json(), { status: 'ok' });
+        const disableDatabase = async () => {
+          await db.end();
+          db = undefined;
+          await admin.query(`ALTER DATABASE "${database}" ALLOW_CONNECTIONS false`);
+          await admin.query('SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname = $1', [database]);
+        };
+        return { db, origin, database, appOrigin, disableDatabase };
       }
     }
     await delay(100);
