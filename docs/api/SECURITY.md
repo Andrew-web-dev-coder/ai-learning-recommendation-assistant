@@ -12,7 +12,7 @@ The project owner approved individual assessor access and synthetic-only data be
 
 ## HTTP and operational controls
 
-Mount the UI and `/api` on one HTTPS origin. Vite proxies local API traffic. In a future deployment the TLS proxy must overwrite forwarded headers, redact callback query strings from access logs, and keep the Express listener private. Leave dependency debug logging disabled for session and OIDC components. Configure `TRUSTED_PROXY_IP` only for the loopback proxy. Express binds to 127.0.0.1. Cross-origin API access is disabled.
+Mount the UI and `/api` on one HTTPS origin in production. Vite proxies local development API traffic. Express defaults to a loopback listener. Configure `TRUSTED_PROXY_IP` only for a trusted loopback TLS proxy. The opt-in App Service mode uses native Azure ingress and requires independent verification of the private worker boundary and forwarded headers before assessor access. Redact callback query strings from access logs and leave dependency debug logging disabled for session and OIDC components. Cross-origin API access is disabled. See the [App Service runbook](../AZURE_DEPLOYMENT.md).
 
 The defaults are 120 API requests per minute per client IP and 30 attempt or decision writes per minute per assessor. A limited request receives 429 and `Retry-After`. The uncompressed JSON cap is 64 KiB, and answers are limited to 5,000 UTF-16 code units. Compressed request bodies are rejected. Readiness runs a real PostgreSQL query and returns only a generic 200 or 503 payload. The pool is capped at ten connections with a three-second connection timeout, five-second SQL statement timeout and ten-second idle transaction timeout.
 
@@ -24,5 +24,3 @@ Keep PostgreSQL private. Use verified TLS for database connections across untrus
 - The assessment operator revokes the mappings after the assessment window and resets the synthetic database. Real learner data needs an approved retention and deletion policy before enrolment.
 - Sessions and limit counters are process-local. Restart signs users out and resets limits. The bounded session store can evict sessions under load. A multi-instance deployment needs shared stores, validated proxy configuration and gateway limits. Shared client IPs consume the same IP quota. An in-flight authorized operation can finish after revocation.
 - Operator configuration, production TLS and database grants need verification in the deployment issue. The local identity provider is a loopback-only development tool with passwordless synthetic sign-in. Keep it off shared networks and out of production. The separate ORM, service architecture, coverage and external deployment findings remain tracked in the audit. [Stage 3 findings](../BACKEND_ASSESSMENT_AUDIT.md)
-
-For the proposed Azure ingress, database grants and live verification before external access, see the [App Service runbook](../AZURE_DEPLOYMENT.md).

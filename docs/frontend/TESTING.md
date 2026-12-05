@@ -15,17 +15,16 @@ FE-04 starts at `1ef871307c79e33cda9d79a6b872107b0336f7b0`, the merge of PR #14.
 ```mermaid
 flowchart LR
     Runner["Playwright desktop and mobile projects"] --> Browser["Chromium browser context per test"]
-    Browser --> Preview["Vite preview serves dist and proxies API requests"]
-    Preview --> Express["Real Express instance per test"]
+    Browser --> Express["Express serves dist and the API on one origin"]
     Express --> Postgres["Fresh PostgreSQL database per test"]
     Runner --> Postgres
 ```
 
-The E2E command builds once with a same-origin API URL. Each case starts Express using the existing contract harness, then serves the compiled assets through a loopback Vite preview server on an ephemeral port. The harness checks API readiness and database identity. It applies the same schema, indexes and reference seed as the contract suite, using a unique database for every test. Playwright creates a fresh browser context for each case. Test teardown stops preview and Express, closes connections, and drops the database. A disposable PostgreSQL service also makes it possible to discard residual test data after a forced process stop. The only learner and answers are synthetic. Correct and misconception inputs come from the published OpenAPI examples. [Browser fixtures](../../tests/e2e/fixtures.mjs) · [Database harness](../../tests/contract-environment.mjs) · [OpenAPI](../api/openapi.json)
+The E2E command builds once with a same-origin API URL. Each case starts Express using the contract harness. Express serves the compiled assets and the API on the same ephemeral loopback port using the release startup path. The harness checks API readiness and database identity. It applies the same schema, indexes and reference seed as the contract suite, using a unique database for every test. Playwright creates a fresh browser context for each case. Test teardown stops Express and the local OIDC provider, closes connections, and drops the database and runtime role. A disposable PostgreSQL service also makes it possible to discard residual test data after a forced process stop. The only learner and answers are synthetic. Correct and misconception inputs come from the published OpenAPI examples. [Browser fixtures](../../tests/e2e/fixtures.mjs) · [Database harness](../../tests/contract-environment.mjs) · [OpenAPI](../api/openapi.json)
 
 ## Run locally
 
-Use Node 24, npm and Docker. Run the commands from the repository root in a POSIX shell. Use a dedicated local database service with permission to create and drop databases. The sample credentials are confined to the disposable loopback container.
+Use Node 24, npm and Docker. Run the commands from the repository root in a POSIX shell. Use a dedicated local database service with permission to create and drop databases and roles. The sample credentials are confined to the disposable loopback container.
 
 ```bash
 npm ci

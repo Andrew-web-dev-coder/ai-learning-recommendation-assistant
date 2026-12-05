@@ -32,8 +32,8 @@ The loopback identity provider is included for development and tests. The [secur
 Run `npm ci`, `npm test`, `npm run lint` and `npm run build` with Node 24.
 For browser checks, install Chromium with `npx playwright install chromium`,
 start the disposable PostgreSQL service, then run `npm run test:e2e`.
-The command builds the frontend and runs Playwright with isolated preview,
-Express and database fixtures for desktop and mobile Chromium. Use the same
+The command builds the frontend and runs Playwright with isolated same-origin Express
+and database fixtures for desktop and mobile Chromium. Use the same
 PostgreSQL service for `npm run test:contract`. The testing guide contains the
 copyable Docker setup, environment variable, and report commands. [Frontend testing guide](docs/frontend/TESTING.md#run-locally)
 
