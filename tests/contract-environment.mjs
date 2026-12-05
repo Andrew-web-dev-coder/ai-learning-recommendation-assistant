@@ -33,6 +33,7 @@ export async function startContractEnvironment(context, { serveFrontend, writeLi
   const database = 'contract_' + randomUUID().replaceAll('-', '');
   const runtime = 'runtime_' + database;
   const runtimePassword = randomBytes(32).toString('hex');
+  const release = serveFrontend && process.env.APP_SERVICE_RELEASE_DIR;
   let created = false;
   let runtimeCreated = false;
   let db;
@@ -43,7 +44,11 @@ export async function startContractEnvironment(context, { serveFrontend, writeLi
   context.after(async () => {
     try {
       if (server) {
-        server.kill();
+        if (release && server.pid && server.exitCode === null && server.signalCode === null) {
+          process.kill(-server.pid, 'SIGTERM');
+        } else {
+          server.kill();
+        }
         await serverClosed;
       }
       await oidc?.close();
@@ -80,6 +85,7 @@ export async function startContractEnvironment(context, { serveFrontend, writeLi
   const port = await availablePort();
   const origin = `http://127.0.0.1:${port}`;
   const appOrigin = origin;
+  const startup = release ? ['run', 'start'] : ['server/index.ts', ...(serveFrontend ? ['--serve-frontend'] : [])];
   const clientId = 'assessment';
   const clientSecret = randomBytes(32).toString('base64url');
   oidc = await startLocalOidc({ port: await availablePort(), appOrigin, clientId, clientSecret, idTokenLifetime });
@@ -88,8 +94,11 @@ export async function startContractEnvironment(context, { serveFrontend, writeLi
   await db.query(`INSERT INTO assessor_identities (issuer, subject, learner_id)
     SELECT $1, CASE learner_code WHEN 'DEMO_LEARNER_001' THEN 'demo-assessor' ELSE 'second-assessor' END, learner_id
     FROM learners WHERE learner_code IN ('DEMO_LEARNER_001', 'DEMO_LEARNER_002')`, [oidc.issuer]);
-  server = spawn(process.execPath, ['server/index.ts', ...(serveFrontend ? ['--serve-frontend'] : [])], {
-    cwd: root,
+  // npm start is the Azure entry point. Capture and terminate its process group
+  // so its Node child exits before the disposable database is dropped.
+  server = spawn(release ? 'npm' : process.execPath, startup, {
+    cwd: release || root,
+    detached: Boolean(release),
     env: {
       ...process.env, NODE_ENV: 'development', PORT: String(port),
       APP_ORIGIN: appOrigin, OIDC_ISSUER: oidc.issuer, OIDC_CLIENT_ID: clientId,

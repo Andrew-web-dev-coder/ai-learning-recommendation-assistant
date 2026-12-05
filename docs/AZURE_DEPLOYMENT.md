@@ -20,9 +20,22 @@ az webapp config show -g "$RESOURCE_GROUP" -n "$WEB_APP" \
 az webapp list-runtimes --os linux
 ```
 
+### PostgreSQL routes under the F1 cost constraint
+
+| Route | Review result |
+| --- | --- |
+| Existing private PostgreSQL through Azure VNet integration or App Service Hybrid Connections | F1 supports neither. A private endpoint on the database alone provides no route from F1. NAT Gateway for App Service also depends on VNet integration. |
+| Existing owner-managed private relay or gateway | Candidate only if already funded and reachable from the worker over an authenticated transport, the database remains private, and end-to-end PostgreSQL hostname verification is preserved. No such service or compatible client configuration has been identified. |
+| Existing PostgreSQL public endpoint with narrow firewall rules | Technically plausible with verified TLS, a dedicated role, an isolated database and approved stable outbound IPs. App Service outbound IPs are shared and can change, so the IP rules do not identify this app or replace DB authentication. This route fails the current private-network requirement and needs separate approval of the design. Avoid a rule admitting all Azure services. |
+| A new free-tier or promotion-backed PostgreSQL service | Requires separate service approval, entitlement and billing verification. Free allowances can expire or be exceeded, and a public-only offering does not meet the private-network requirement. No provider or promotion has been assumed. |
+| PostgreSQL running alongside the App Service process | F1 application hosting and its storage quota do not establish durable, backed-up database hosting. This release requires an independently operated PostgreSQL endpoint. |
+
+See the Azure references for [VNet integration](https://learn.microsoft.com/en-us/azure/app-service/overview-vnet-integration), [Hybrid Connections](https://learn.microsoft.com/en-us/azure/app-service/app-service-hybrid-connections), [outbound IP behavior](https://learn.microsoft.com/en-us/azure/app-service/overview-inbound-outbound-ips), and [PostgreSQL public networking](https://learn.microsoft.com/en-us/azure/postgresql/network/concepts-networking-public). Azure publishes [Node 24 App Service Linux images](https://mcr.microsoft.com/v2/appsvc/node/tags/list). Availability on the existing app and its plan still requires read-only verification.
+
+
 ## Manual release plan for owner approval
 
-Obtain explicit approval for the confirmed app, database, issuer and deployment window before changing live resources, applying remote SQL or creating services. Keep the app restricted to approved operator IPs during first deployment and verification. Use an existing supported target only. No Azure write runs in CI.
+The project owner approved this runbook and read-only inspection. Obtain separate explicit approval for the confirmed app, database, issuer and deployment window before changing live resources, applying remote SQL or creating services. Keep the app restricted to approved operator IPs during first deployment and verification. Use an existing supported target only. No Azure write runs in CI.
 
 1. Choose a reviewed commit with green checks. Download its App Service ZIP from the CI run for that commit or build from a clean Linux checkout with Node 24, npm and zip.
 
@@ -38,13 +51,20 @@ Obtain explicit approval for the confirmed app, database, issuer and deployment 
 
    ```bash
    set -e
+   # Set PGHOST, PGSSLMODE=verify-full and PGSSLROOTCERT for the approved host.
+   # Compare the host, database, owner, encoding and TLS result with the approved target.
+   psql -X -v ON_ERROR_STOP=1 --dbname="${ASSESSMENT_DB:?Set the approved database name}" \
+     -c '\conninfo' \
+     -c "SELECT current_database(), current_user, pg_encoding_to_char(encoding)
+         FROM pg_database WHERE datname = current_database()"
+   # Run the following separately after reviewing the read-only output.
    for file in \
      database/migrations/001_initial_schema.sql \
      database/migrations/002_indexes.sql \
      database/migrations/003_assessor_identities.sql \
      database/seeds/001_reference_data.sql
    do
-     PGCLIENTENCODING=UTF8 psql -X -v ON_ERROR_STOP=1 -f "$file"
+     PGCLIENTENCODING=UTF8 psql -X -v ON_ERROR_STOP=1 --dbname="${ASSESSMENT_DB:?}" -f "$file"
    done
    ```
 
@@ -53,7 +73,7 @@ Obtain explicit approval for the confirmed app, database, issuer and deployment 
 3. Provision a dedicated non-owner PostgreSQL login with no elevated attributes or inherited privileges. Apply the checked-in grants on the dedicated database as owner. The grants remove default PUBLIC database and schema rights, so explicitly grant any approved operator roles the required access. Keep migration and mapping credentials out of App Service.
 
    ```bash
-   psql -X -v ON_ERROR_STOP=1 -v runtime_role="$RUNTIME_ROLE" \
+   psql -X -v ON_ERROR_STOP=1 --dbname="${ASSESSMENT_DB:?}" -v runtime_role="${RUNTIME_ROLE:?}" \
      -f database/deployment/runtime-grants.sql
    ```
 
@@ -73,7 +93,7 @@ Obtain explicit approval for the confirmed app, database, issuer and deployment 
    | `PORT`, `WEBSITE_INSTANCE_ID` | Supplied by App Service |
    | `TRUSTED_PROXY_IP` | Unset in App Service mode |
    | `API_IP_LIMIT`, `API_WRITE_LIMIT` | Optional. Retain the defaults of 120 per IP and 30 writes per assessor per minute. |
-   | `SCM_DO_BUILD_DURING_DEPLOYMENT` | `false` for prebuilt ZIP deploy. Use ZIP extraction mode. |
+   | `SCM_DO_BUILD_DURING_DEPLOYMENT` | `false` for prebuilt ZIP deploy. Use ZIP extraction mode and confirm `WEBSITE_RUN_FROM_PACKAGE` is unset. |
 
 6. Upload the reviewed ZIP to the existing Web App using Azure RBAC and inspect the deployment status. Disable any competing auto-deploy source through the approved change plan. Startup never applies migrations. App Service starts the built-in runtime on its supplied port.
 
@@ -91,10 +111,24 @@ Allow external access only after restricted verification. Run the read-only exte
 node scripts/check-external-deployment.mjs "https://<app-host>"
 ```
 
-Verify HTTP redirects to HTTPS, login cookies are host-only, Secure, HttpOnly and SameSite=Lax, and sign-in issues a fresh authenticated session. Sign in as an invited assessor. Complete Python and Lithuanian diagnostic exercises with synthetic answers and accept/reject the resulting recommendations. Confirm catalog and writes require an active mapping, that foreign decisions are denied, and that logout and mapping revocation block subsequent protected requests. Confirm the runtime role's actual database connection uses TLS and inspect persisted synthetic attempt and decision state through approved operator access. Check that failed/repeated decisions leave state consistent. The destructive rollback injection test belongs on disposable PostgreSQL. Record dated non-sensitive results, the release SHA and artifact checksum, TLS and authentication outcomes, approved SKU/cost evidence and redacted application events. Omit cookies, identities, callback URLs with queries, database metadata and answer text from public evidence.
+Verify HTTP redirects to HTTPS, login cookies are host-only, Secure, HttpOnly and SameSite=Lax, and sign-in issues a fresh authenticated session. Sign in as an invited assessor. Complete Python and Lithuanian diagnostic exercises with synthetic answers and accept/reject the resulting recommendations. Confirm catalog and writes require an active mapping, that foreign decisions are denied, and that logout and mapping revocation block subsequent protected requests. Confirm the runtime role cannot write identity mappings or catalog rows, delete attempts, change recommendation explanations, or create schema objects. Confirm its actual database connection uses TLS and inspect persisted synthetic attempt and decision state through approved operator access. Check that failed/repeated decisions leave state consistent. The destructive rollback injection test belongs on disposable PostgreSQL. Record dated non-sensitive results, the release SHA and artifact checksum, TLS and authentication outcomes, approved SKU/cost evidence and redacted application events. Omit cookies, identities, callback URLs with queries, database metadata and answer text from public evidence.
 
-**Implementation:** build artifact, Node startup, same-origin UI/API, runtime grants and external probe are tracked. CI checks the app with disposable PostgreSQL and loopback OIDC. **External evidence:** pending owner approval, resource and cost preflight, ingress validation and production assessor verification. No URL, cloud deployment, remote migration or live test result was established in this change.
+**Implementation:** build artifact, Node startup, same-origin UI/API, runtime grants and external probe are tracked. CI checks the app with disposable PostgreSQL and loopback OIDC. **External evidence:** pending live-change approval, resource and cost preflight, ingress validation and production assessor verification. No URL, cloud deployment, remote migration or live test result was established in this change.
 
 ## Rollback
 
-Restrict traffic and pause assessor writes. Restore the prior reviewed ZIP and approved settings if its schema compatibility is confirmed. If no compatible release exists, keep traffic restricted and restore the verified backup through the approved database recovery process. Reconcile synthetic writes since the backup before restoring service. Migration 003 is additive. Preserve mappings and assessment rows during application rollback. This release's baseline includes AND-12. Verify health, protected access, both workflows and the migration baseline before reopening. Restarts clear in-memory sessions and rate counters.
+Restrict traffic and pause assessor writes. Restore the prior reviewed ZIP and approved settings only after checking schema compatibility and verifying that it enforces AND-12. For a first release with no compatible prior artifact, keep the application restricted and restore its previous hosting configuration. If no compatible release exists, keep traffic restricted and restore the verified backup through the approved database recovery process. Reconcile synthetic writes since the backup before restoring service. Migration 003 is additive. Preserve mappings and assessment rows during application rollback. This release's baseline includes AND-12. Verify health, protected access, both workflows and the migration baseline before reopening. Restarts clear in-memory sessions and rate counters.
+
+## Stage 3 Back-end review
+
+| Criterion | Evidence and remaining work |
+| --- | --- |
+| Modern backend framework | Express 5 and Node 24 type stripping work locally and in CI. Confirm the selected App Service runtime separately. |
+| Database and ORM | PostgreSQL integration and transactional behavior are covered by SQL and HTTP tests. The ORM requirement remains open. |
+| Layering and SOLID | Access, hosting and assessment policy are separated. Workflow orchestration and much of persistence remain coupled in route handlers. |
+| API documentation | OpenAPI validation and HTTP response contract tests pass. |
+| Error handling and logging | Existing centralized HTTP error handling and generic runtime events are preserved. The audit’s broader logging and correlation work remains open. |
+| External deployment | Packaging and startup are verified locally and in CI. Public HTTPS and production OIDC evidence require an authorized deployment. |
+| At least 70% business logic unit coverage | The audit establishes coverage for the classifier. Full backend business logic coverage remains unverified. |
+
+See the [Stage 3 Back-end audit](BACKEND_ASSESSMENT_AUDIT.md) and current [assessor security controls](api/SECURITY.md).

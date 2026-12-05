@@ -22,6 +22,8 @@ flowchart LR
 
 The E2E command builds once with a same-origin API URL. Each case starts Express using the contract harness. Express serves the compiled assets and the API on the same ephemeral loopback port using the release startup path. The harness checks API readiness and database identity. It applies the same schema, indexes and reference seed as the contract suite, using a unique database for every test. Playwright creates a fresh browser context for each case. Test teardown stops Express and the local OIDC provider, closes connections, and drops the database and runtime role. A disposable PostgreSQL service also makes it possible to discard residual test data after a forced process stop. The only learner and answers are synthetic. Correct and misconception inputs come from the published OpenAPI examples. [Browser fixtures](../../tests/e2e/fixtures.mjs) · [Database harness](../../tests/contract-environment.mjs) · [OpenAPI](../api/openapi.json)
 
+GitHub CI downloads the release ZIP built by the verification job and starts the extracted files with `npm start`. Local `npm run test:e2e` builds and serves the checkout. Both paths use the synthetic loopback OIDC provider.
+
 ## Run locally
 
 Use Node 24, npm and Docker. Run the commands from the repository root in a POSIX shell. Use a dedicated local database service with permission to create and drop databases and roles. The sample credentials are confined to the disposable loopback container.

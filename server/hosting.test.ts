@@ -22,10 +22,14 @@ it('uses the nearest forwarded address without its source port and requires HTTP
   vi.stubEnv('WEBSITE_INSTANCE_ID', 'fixture');
   vi.stubEnv('TRUSTED_PROXY_IP', '');
   vi.stubEnv('DB_TLS', 'require');
-  for (const name of ['PORT', 'DB_HOST', 'DB_NAME', 'DB_USER', 'DB_PASSWORD']) vi.stubEnv(name, 'fixture');
+  for (const name of ['DB_HOST', 'DB_NAME', 'DB_USER', 'DB_PASSWORD']) vi.stubEnv(name, 'fixture');
+  vi.stubEnv('PORT', '3001');
   const app = express();
   process.argv.push('--serve-frontend');
   try {
+    vi.stubEnv('NODE_TLS_REJECT_UNAUTHORIZED', '0');
+    expect(() => configureHosting(app)).toThrow('App Service requires TLS certificate verification');
+    vi.stubEnv('NODE_TLS_REJECT_UNAUTHORIZED', undefined);
     expect(configureHosting(app)).toBe('0.0.0.0');
   } finally {
     process.argv.pop();

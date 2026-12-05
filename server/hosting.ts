@@ -21,6 +21,11 @@ export function configureHosting(app: Express) {
   for (const name of ['PORT', 'DB_HOST', 'DB_NAME', 'DB_USER', 'DB_PASSWORD']) {
     if (!process.env[name]) throw new Error(`Missing ${name}`);
   }
+  const port = Number(process.env.PORT);
+  if (!Number.isInteger(port) || port < 1 || port > 65535) throw new Error('Invalid App Service PORT');
+  if (process.env.NODE_TLS_REJECT_UNAUTHORIZED === '0') {
+    throw new Error('App Service requires TLS certificate verification');
+  }
   // The worker is reachable only through App Service ingress. Only the
   // immediately adjacent proxy may supply the last (nearest) client address.
   app.set('trust proxy', (_ip: string, hop: number) => hop === 0);
