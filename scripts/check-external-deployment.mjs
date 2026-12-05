@@ -1,8 +1,9 @@
 import assert from 'node:assert/strict';
 
-const site = new URL(process.argv[2] ?? '');
-assert.equal(site.href, site.origin + '/', 'Provide the public origin without a path or credentials');
-assert.equal(site.protocol, 'https:', 'The deployed origin must use HTTPS');
+const site = URL.parse(process.argv[2] ?? '');
+if (!site || site.protocol !== 'https:' || site.href !== site.origin + '/') {
+  throw new Error('Provide the public HTTPS origin without a path or credentials');
+}
 
 async function probe(path, status, options) {
   const response = await fetch(new URL(path, site), {
@@ -17,7 +18,10 @@ for (const path of ['/', '/courses']) {
   assert.match(response.headers.get('content-type') ?? '', /^text\/html\b/);
 }
 const health = await probe('/api/health', 200);
-assert.deepEqual(await health.json(), { status: 'ok' });
+const readiness = await health.json().catch(() => null);
+if (readiness?.status !== 'ok' || Object.keys(readiness).length !== 1) {
+  throw new Error('Unexpected public readiness payload');
+}
 for (const path of ['/api/health', '/api/courses', '/api/auth/session']) {
   const response = await probe(path, path === '/api/health' ? 200 : 401);
   assert.equal(response.headers.get('cache-control'), 'no-store');
