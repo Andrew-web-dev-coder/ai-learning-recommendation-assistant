@@ -3,7 +3,9 @@
   "private": true,
   "version": "0.0.0",
   "type": "module",
+  "engines": { "node": "24.x" },
   "scripts": {
+    "start": "node server/index.ts --serve-frontend",
     "dev": "vite --host 127.0.0.1 --strictPort",
     "build": "tsc -b && vite build",
     "lint": "eslint .",

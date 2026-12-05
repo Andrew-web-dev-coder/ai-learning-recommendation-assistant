@@ -23,8 +23,8 @@ function required(name: string) {
 }
 
 function configuredUrl(name: string) {
-  const url = new URL(required(name));
-  if (url.username || url.password || url.search || url.hash) {
+  const url = URL.parse(required(name));
+  if (!url || url.username || url.password || url.search || url.hash) {
     throw new Error(`Invalid ${name}`);
   }
   return url;

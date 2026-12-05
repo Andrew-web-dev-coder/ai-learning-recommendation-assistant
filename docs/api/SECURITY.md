@@ -12,7 +12,7 @@ The project owner approved individual assessor access and synthetic-only data be
 
 ## HTTP and operational controls
 
-Mount the UI and `/api` on one HTTPS origin. Vite proxies local API traffic. In a future deployment the TLS proxy must overwrite forwarded headers, redact callback query strings from access logs, and keep the Express listener private. Leave dependency debug logging disabled for session and OIDC components. Configure `TRUSTED_PROXY_IP` only for the loopback proxy. Express binds to 127.0.0.1. Cross-origin API access is disabled.
+Mount the UI and `/api` on one HTTPS origin in production. Vite proxies local development API traffic. Express defaults to a loopback listener. Configure `TRUSTED_PROXY_IP` only for a trusted loopback TLS proxy. The opt-in App Service mode uses native Azure ingress and requires independent verification of the private worker boundary and forwarded headers before assessor access. Redact callback query strings from access logs and leave dependency debug logging disabled for session and OIDC components. Cross-origin API access is disabled. See the [App Service runbook](../AZURE_DEPLOYMENT.md).
 
 The defaults are 120 API requests per minute per client IP and 30 attempt or decision writes per minute per assessor. A limited request receives 429 and `Retry-After`. The uncompressed JSON cap is 64 KiB, and answers are limited to 5,000 UTF-16 code units. Compressed request bodies are rejected. Readiness runs a real PostgreSQL query and returns only a generic 200 or 503 payload. The pool is capped at ten connections with a three-second connection timeout, five-second SQL statement timeout and ten-second idle transaction timeout.
 

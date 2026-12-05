@@ -5,6 +5,7 @@ import type { ErrorRequestHandler } from 'express';
 import { pool } from './db.ts';
 import { assessAnswer } from './assessment.ts';
 import { saveDecision } from './recommendations.ts';
+import { configureHosting, mountFrontend } from './hosting.ts';
 
 const app = express();
 const PORT = Number(process.env.PORT ?? 3001);
@@ -14,6 +15,7 @@ const PORT = Number(process.env.PORT ?? 3001);
 // ==========================================
 
 app.disable('x-powered-by');
+const host = configureHosting(app);
 await configureAccess(app);
 app.use(express.json({ limit: '64kb', inflate: false }));
 
@@ -574,13 +576,14 @@ app.patch('/api/recommendations/:recommendationId/decision', async (req, res) =>
 const handleError: ErrorRequestHandler = (error, _req, res, next) => {
   if (res.headersSent) return next(error);
   const messages: Record<number, string> = {
-    400: 'Malformed request', 413: 'Request body too large', 415: 'Unsupported request encoding',
+    400: 'Malformed request', 404: 'Route not found', 413: 'Request body too large', 415: 'Unsupported request encoding',
   };
   const status = Object.hasOwn(messages, error.status) ? error.status : 500;
   if (status === 500) console.error(JSON.stringify({ event: 'request_failed' }));
   res.status(status).json({ status: 'error', message: messages[status] ?? 'Request failed' });
 };
+mountFrontend(app);
 app.use(handleError);
-app.listen(PORT, '127.0.0.1', () => {
+app.listen(PORT, host, () => {
   console.log(`Backend running at http://localhost:${PORT}`);
 });

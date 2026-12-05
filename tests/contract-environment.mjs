@@ -14,7 +14,7 @@ const migrations = [
   'database/seeds/001_reference_data.sql',
 ];
 
-export async function startContractEnvironment(context, { frontendPort, writeLimit = 30, idTokenLifetime } = {}) {
+export async function startContractEnvironment(context, { serveFrontend, writeLimit = 30, idTokenLifetime } = {}) {
   const input = process.env.CONTRACT_DB_URL;
   assert(input, 'Set CONTRACT_DB_URL for the disposable PostgreSQL service. See docs/api/TESTING.md.');
   const url = new URL(input);
@@ -31,7 +31,11 @@ export async function startContractEnvironment(context, { frontendPort, writeLim
   };
   const admin = new pg.Client({ ...config, database: 'postgres' });
   const database = 'contract_' + randomUUID().replaceAll('-', '');
+  const runtime = 'runtime_' + database;
+  const runtimePassword = randomBytes(32).toString('hex');
+  const release = serveFrontend && process.env.APP_SERVICE_RELEASE_DIR;
   let created = false;
+  let runtimeCreated = false;
   let db;
   let server;
   let oidc;
@@ -40,7 +44,11 @@ export async function startContractEnvironment(context, { frontendPort, writeLim
   context.after(async () => {
     try {
       if (server) {
-        server.kill();
+        if (release && server.pid && server.exitCode === null && server.signalCode === null) {
+          process.kill(-server.pid, 'SIGTERM');
+        } else {
+          server.kill();
+        }
         await serverClosed;
       }
       await oidc?.close();
@@ -48,6 +56,7 @@ export async function startContractEnvironment(context, { frontendPort, writeLim
     } finally {
       try {
         if (created) await admin.query(`DROP DATABASE "${database}" WITH (FORCE)`);
+        if (runtimeCreated) await admin.query(`DROP ROLE "${runtime}"`);
       } finally {
         await admin.end();
       }
@@ -67,9 +76,16 @@ export async function startContractEnvironment(context, { frontendPort, writeLim
     await db.query(await readFile(new URL(file, root), 'utf8'));
   }
 
+  // Generated identifiers and password contain only known-safe characters.
+  await admin.query(`CREATE ROLE "${runtime}" LOGIN PASSWORD '${runtimePassword}'`);
+  runtimeCreated = true;
+  const grants = await readFile(new URL('database/deployment/runtime-grants.sql', root), 'utf8');
+  await db.query(grants.replaceAll(':"DBNAME"', `"${database}"`).replaceAll(':"runtime_role"', `"${runtime}"`));
+
   const port = await availablePort();
   const origin = `http://127.0.0.1:${port}`;
-  const appOrigin = frontendPort ? `http://127.0.0.1:${frontendPort}` : origin;
+  const appOrigin = origin;
+  const startup = release ? ['run', 'start'] : ['server/index.ts', ...(serveFrontend ? ['--serve-frontend'] : [])];
   const clientId = 'assessment';
   const clientSecret = randomBytes(32).toString('base64url');
   oidc = await startLocalOidc({ port: await availablePort(), appOrigin, clientId, clientSecret, idTokenLifetime });
@@ -78,15 +94,18 @@ export async function startContractEnvironment(context, { frontendPort, writeLim
   await db.query(`INSERT INTO assessor_identities (issuer, subject, learner_id)
     SELECT $1, CASE learner_code WHEN 'DEMO_LEARNER_001' THEN 'demo-assessor' ELSE 'second-assessor' END, learner_id
     FROM learners WHERE learner_code IN ('DEMO_LEARNER_001', 'DEMO_LEARNER_002')`, [oidc.issuer]);
-  server = spawn(process.execPath, ['--import', 'tsx', 'server/index.ts'], {
-    cwd: root,
+  // npm start is the Azure entry point. Capture and terminate its process group
+  // so its Node child exits before the disposable database is dropped.
+  server = spawn(release ? 'npm' : process.execPath, startup, {
+    cwd: release || root,
+    detached: Boolean(release),
     env: {
       ...process.env, NODE_ENV: 'development', PORT: String(port),
       APP_ORIGIN: appOrigin, OIDC_ISSUER: oidc.issuer, OIDC_CLIENT_ID: clientId,
       OIDC_CLIENT_SECRET: clientSecret, SESSION_SECRET: randomBytes(32).toString('base64url'),
-      TRUSTED_PROXY_IP: '', DB_TLS: '', API_WRITE_LIMIT: String(writeLimit), API_IP_LIMIT: '120',
-      DB_HOST: config.host, DB_PORT: String(config.port), DB_USER: config.user,
-      DB_PASSWORD: config.password, DB_NAME: database,
+      TRUSTED_PROXY_IP: '', APP_SERVICE_INGRESS: '', DB_TLS: '', API_WRITE_LIMIT: String(writeLimit), API_IP_LIMIT: '120',
+      DB_HOST: config.host, DB_PORT: String(config.port), DB_USER: runtime,
+      DB_PASSWORD: runtimePassword, DB_NAME: database,
     },
     stdio: ['ignore', 'pipe', 'pipe'],
   });
