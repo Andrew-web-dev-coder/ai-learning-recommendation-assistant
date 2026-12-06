@@ -1,5 +1,7 @@
 # Assessor access and privacy
 
+The [Azure container release guide](../AZURE_CONTAINER_RELEASE.md) adds deployment-identity separation, Key Vault runtime references, restricted ingress, and private PostgreSQL with verified TLS for the approved Azure target. The deployment remains subject to live verification.
+
 The project owner approved individual assessor access and synthetic-only data before implementation. Each invited identity can use both learning tracks and act as its assigned learner. Catalog, session status and learner operations require an active mapping. Public readiness, login initiation and the OIDC callback are available without an authenticated session. There is no assessor admin role, learner selector or learner history endpoint. [AND-12 approval](https://linear.app/andrei-yeudakimau/issue/AND-12/be-02-establish-a-safe-assessor-access-model#comment-69d341e9-51c4-40eb-beea-dd3ba2be13c9) · [AND-11 audit](../BACKEND_ASSESSMENT_AUDIT.md)
 
 ## Identity, authorization and sessions

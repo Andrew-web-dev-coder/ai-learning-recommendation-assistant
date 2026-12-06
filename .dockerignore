@@ -1,0 +1,17 @@
+**
+!Dockerfile
+!package.json
+!package-lock.json
+!index.html
+!vite.config.ts
+!tsconfig*.json
+!src/
+!src/**
+!server/
+!server/**
+**/.env*
+**/*.pem
+**/*.key
+**/*.pfx
+**/*.p12
+**/.npmrc
