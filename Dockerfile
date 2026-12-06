@@ -19,7 +19,7 @@ RUN --mount=type=bind,source=.,target=/source \
 FROM node-base AS production
 ENV NODE_ENV=production PORT=8080
 WORKDIR /app
-COPY --from=build /release/ ./
+COPY --chown=node:node --from=build /release/ ./
 USER node
 EXPOSE 8080
 # Run the npm start entry point directly so Node receives container signals.
