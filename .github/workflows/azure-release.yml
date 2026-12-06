@@ -152,10 +152,12 @@ jobs:
           RELEASE_IMAGE: ${{ steps.publish.outputs.image }}
         run: |
           set -euo pipefail
-          config=(--resource-group "$AZURE_RESOURCE_GROUP" --name "$AZURE_WEBAPP_NAME")
-          previous="$(az webapp config show "${config[@]}" --query linuxFxVersion --output tsv)"
+          subscription="$(az account show --query id --output tsv)"
+          config="/subscriptions/${subscription}/resourceGroups/${AZURE_RESOURCE_GROUP}/providers/Microsoft.Web/sites/${AZURE_WEBAPP_NAME}/config/web?api-version=2024-04-01"
+          previous="$(az rest --method get --url "$config" --query properties.linuxFxVersion --output tsv)"
           [[ "$previous" == DOCKER\|* ]]
           printf 'Previous image: `%s`\n\nRelease image: `%s`\n' "$previous" "$RELEASE_IMAGE" >> "$GITHUB_STEP_SUMMARY"
-          az webapp config set "${config[@]}" --linux-fx-version "DOCKER|$RELEASE_IMAGE" --output none
-          test "$(az webapp config show "${config[@]}" --query linuxFxVersion --output tsv)" = "DOCKER|$RELEASE_IMAGE"
+          payload="$(jq -cn --arg image "DOCKER|$RELEASE_IMAGE" '{properties: {linuxFxVersion: $image}}')"
+          az rest --method patch --url "$config" --body "$payload" --output none
+          test "$(az rest --method get --url "$config" --query properties.linuxFxVersion --output tsv)" = "DOCKER|$RELEASE_IMAGE"
           echo 'Image configuration updated. Restricted ingress and external smoke evidence are separate operator checks.' >> "$GITHUB_STEP_SUMMARY"

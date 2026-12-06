@@ -16,8 +16,6 @@ param dbUser string
 param operatorCidrs array
 param allowPublicApp bool
 
-var websiteContributor = subscriptionResourceId('Microsoft.Authorization/roleDefinitions', 'de139f84-1756-47ae-9be6-808fbbe84772')
-
 resource plan 'Microsoft.Web/serverfarms@2024-04-01' = {
   name: '${name}-plan'
   location: location
@@ -122,13 +120,31 @@ resource diagnostics 'Microsoft.Insights/diagnosticSettings@2021-05-01-preview' 
   }
 }
 
+resource imageReleaseRole 'Microsoft.Authorization/roleDefinitions@2022-04-01' = {
+  name: guid(resourceGroup().id, name, 'and13-image-release')
+  properties: {
+    roleName: 'AND-13 App Configuration ${uniqueString(resourceGroup().id, name)}'
+    description: 'Read and update the App Service web configuration for approved image releases.'
+    type: 'CustomRole'
+    assignableScopes: [resourceGroup().id]
+    permissions: [
+      {
+        actions: [
+          'Microsoft.Web/sites/config/read'
+          'Microsoft.Web/sites/config/write'
+        ]
+      }
+    ]
+  }
+}
+
 resource deployRole 'Microsoft.Authorization/roleAssignments@2022-04-01' = {
-  name: guid(app.id, releasePrincipalId, websiteContributor)
+  name: guid(app.id, releasePrincipalId, imageReleaseRole.id)
   scope: app
   properties: {
     principalId: releasePrincipalId
     principalType: 'ServicePrincipal'
-    roleDefinitionId: websiteContributor
+    roleDefinitionId: imageReleaseRole.id
   }
 }
 
