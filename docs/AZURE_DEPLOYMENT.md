@@ -1,5 +1,7 @@
 # Azure App Service deployment
 
+The approved Sweden Central container target is documented in the [Azure container release guide](AZURE_CONTAINER_RELEASE.md) and [Cloud assessment checklist](CLOUD_ASSESSMENT_CHECKLIST.md). This document records the PR #28 ZIP deployment baseline and the shared database bootstrap and verification procedure.
+
 [AND-13 / BE-03](https://linear.app/andrei-yeudakimau/issue/AND-13/be-03-production-deployment-and-external-backend-accessibility) starts from main at merge commit `47a3633` (PR #27). The [Stage 3 audit](BACKEND_ASSESSMENT_AUDIT.md) and [AND-11 criteria](https://linear.app/andrei-yeudakimau/issue/AND-11/be-01-audit-backend-implementation-against-assessment-criteria) identify external deployment separately from ORM, layering and unit coverage. The [Stage 4 knowledge base](https://fictional-parakeet-5v5zgoe.pages.github.io/04-technical-requirements/) redirected to GitHub sign-in. The Linear project lists a Stage 4 Cloud milestone with no criteria or attached resources. The Cloud evidence below follows the deployment dependencies identified in the audit. Confirm the full rubric when access is available.
 
 ## Hosting and cost preflight

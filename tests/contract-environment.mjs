@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { spawn } from 'node:child_process';
+import { execFileSync, spawn } from 'node:child_process';
 import { randomBytes, randomUUID } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { setTimeout as delay } from 'node:timers/promises';
@@ -34,6 +34,9 @@ export async function startContractEnvironment(context, { serveFrontend, writeLi
   const runtime = 'runtime_' + database;
   const runtimePassword = randomBytes(32).toString('hex');
   const release = serveFrontend && process.env.APP_SERVICE_RELEASE_DIR;
+  const image = serveFrontend && process.env.APP_SERVICE_TEST_IMAGE;
+  assert(!(release && image), 'Choose either the extracted release or the container image.');
+  const containerName = image ? database.replaceAll('_', '-') : undefined;
   let created = false;
   let runtimeCreated = false;
   let db;
@@ -43,6 +46,13 @@ export async function startContractEnvironment(context, { serveFrontend, writeLi
   let serverLog = '';
   context.after(async () => {
     try {
+      if (image && server && server.exitCode === null) {
+        try {
+          execFileSync('docker', ['rm', '-f', containerName], { stdio: 'ignore' });
+        } catch {
+          server.kill();
+        }
+      }
       if (server) {
         if (release && server.pid && server.exitCode === null && server.signalCode === null) {
           process.kill(-server.pid, 'SIGTERM');
@@ -96,17 +106,25 @@ export async function startContractEnvironment(context, { serveFrontend, writeLi
     FROM learners WHERE learner_code IN ('DEMO_LEARNER_001', 'DEMO_LEARNER_002')`, [oidc.issuer]);
   // npm start is the Azure entry point. Capture and terminate its process group
   // so its Node child exits before the disposable database is dropped.
-  server = spawn(release ? 'npm' : process.execPath, startup, {
+  const appEnv = {
+    NODE_ENV: 'development', PORT: String(port),
+    APP_ORIGIN: appOrigin, OIDC_ISSUER: oidc.issuer, OIDC_CLIENT_ID: clientId,
+    OIDC_CLIENT_SECRET: clientSecret, SESSION_SECRET: randomBytes(32).toString('base64url'),
+    TRUSTED_PROXY_IP: '', APP_SERVICE_INGRESS: '', DB_TLS: '', API_WRITE_LIMIT: String(writeLimit), API_IP_LIMIT: '120',
+    DB_HOST: config.host, DB_PORT: String(config.port), DB_USER: runtime,
+    DB_PASSWORD: runtimePassword, DB_NAME: database,
+  };
+  // Linux test runners share the loopback fixtures with the container. No port
+  // is published and the synthetic provider is never included in the image.
+  const dockerArgs = image && [
+    'run', '--rm', '--name', containerName, '--network', 'host',
+    ...Object.keys(appEnv).flatMap(name => ['--env', name]),
+    image,
+  ];
+  server = spawn(image ? 'docker' : release ? 'npm' : process.execPath, dockerArgs || startup, {
     cwd: release || root,
     detached: Boolean(release),
-    env: {
-      ...process.env, NODE_ENV: 'development', PORT: String(port),
-      APP_ORIGIN: appOrigin, OIDC_ISSUER: oidc.issuer, OIDC_CLIENT_ID: clientId,
-      OIDC_CLIENT_SECRET: clientSecret, SESSION_SECRET: randomBytes(32).toString('base64url'),
-      TRUSTED_PROXY_IP: '', APP_SERVICE_INGRESS: '', DB_TLS: '', API_WRITE_LIMIT: String(writeLimit), API_IP_LIMIT: '120',
-      DB_HOST: config.host, DB_PORT: String(config.port), DB_USER: runtime,
-      DB_PASSWORD: runtimePassword, DB_NAME: database,
-    },
+    env: { ...process.env, ...appEnv },
     stdio: ['ignore', 'pipe', 'pipe'],
   });
   serverClosed = new Promise(resolve => server.once('close', resolve));

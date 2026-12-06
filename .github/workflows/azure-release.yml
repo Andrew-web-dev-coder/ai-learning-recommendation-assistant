@@ -1,0 +1,163 @@
+name: Azure container
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      operation:
+        description: Publish a first image or release to the existing Web App
+        type: choice
+        required: true
+        default: publish
+        options: [publish, release]
+
+permissions:
+  contents: read
+
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_USER: container_test
+          POSTGRES_PASSWORD: container_test_only
+        ports:
+          - 5432
+        options: >-
+          --health-cmd "pg_isready -h 127.0.0.1 -U container_test -d postgres"
+          --health-interval 2s --health-timeout 5s --health-retries 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: npm
+      - run: npm ci
+      - run: npx playwright install --with-deps chromium
+      - name: Compile infrastructure offline
+        run: |
+          az bicep build --file infra/main.bicep --stdout > /dev/null
+          AND13_POSTGRES_ADMIN_PASSWORD=offline-compilation-only az bicep build-params --file infra/production.bicepparam --stdout > /dev/null
+      - name: Build Linux x64 production image
+        run: docker build --platform linux/amd64 --tag "assessment:${GITHUB_SHA}" .
+      - name: Verify the image uses an unprivileged user and excludes test files
+        run: |
+          docker run --rm --entrypoint sh "assessment:${GITHUB_SHA}" -ec '
+            test "$(id -u)" -ne 0
+            test -r dist/index.html
+            test -r server/index.ts
+            test ! -w dist/index.html
+            test ! -w server/index.ts
+            test ! -w /app
+            test ! -e tests
+            test ! -e .env
+            test ! -e database
+            test_files="$(find server -name "*.test.ts" -print -quit)"
+            test -z "$test_files"
+            node --version | grep "^v24\."
+          '
+      - name: Verify Azure mode rejects missing database TLS
+        run: |
+          if docker run --rm --network none --env APP_SERVICE_INGRESS=1 --env WEBSITE_INSTANCE_ID=test-worker "assessment:${GITHUB_SHA}" > "${RUNNER_TEMP}/container-start.log" 2>&1; then
+            exit 1
+          fi
+          grep -F 'App Service requires verified database TLS' "${RUNNER_TEMP}/container-start.log"
+      - name: Run browser regressions against the production image
+        env:
+          CONTRACT_DB_URL: postgresql://container_test:container_test_only@127.0.0.1:${{ job.services.postgres.ports['5432'] }}/postgres
+        run: APP_SERVICE_TEST_IMAGE="assessment:${GITHUB_SHA}" npm exec -- playwright test
+      - name: Save tested release image
+        if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
+        run: docker save "assessment:${GITHUB_SHA}" | gzip > "${RUNNER_TEMP}/assessment-image.tar.gz"
+      - uses: actions/upload-artifact@v4
+        if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
+        with:
+          name: assessment-image-${{ github.sha }}
+          path: ${{ runner.temp }}/assessment-image.tar.gz
+          retention-days: 1
+
+  production:
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
+    needs: validate
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    environment: production
+    permissions:
+      actions: read
+      contents: read
+      id-token: write
+    concurrency:
+      group: and-13-production
+      cancel-in-progress: false
+    env:
+      AZURE_ACR_NAME: ${{ vars.AZURE_ACR_NAME }}
+      AZURE_WEBAPP_NAME: ${{ vars.AZURE_WEBAPP_NAME }}
+      AZURE_RESOURCE_GROUP: ${{ vars.AZURE_RESOURCE_GROUP }}
+    steps:
+      - name: Require owner enablement and an independent deployment approval
+        env:
+          RELEASE_ENABLED: ${{ vars.AZURE_PRODUCTION_RELEASE_ENABLED }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          test "$RELEASE_ENABLED" = 'true'
+          # Review history is run-scoped, so a retry needs a fresh dispatch and review.
+          test "$GITHUB_RUN_ATTEMPT" = '1'
+          curl --fail --silent --show-error \
+            "${GITHUB_API_URL}/repos/${GITHUB_REPOSITORY}/environments/production" |
+            jq -e 'any(.protection_rules[]; .type == "required_reviewers" and .prevent_self_review == true and (.reviewers | length > 0))' > /dev/null
+          gh api "repos/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}/approvals" |
+            jq -e --arg dispatcher "$GITHUB_ACTOR" '
+              any(.[]; .state == "approved"
+                and (.user.login | type == "string")
+                and ((.user.login | ascii_downcase) != ($dispatcher | ascii_downcase))
+                and any(.environments[]; .name == "production"))
+            ' > /dev/null
+          gh api --method GET "repos/${GITHUB_REPOSITORY}/actions/workflows/ci.yml/runs" \
+            -f head_sha="$GITHUB_SHA" -f event=push -f branch=main |
+            jq -e 'any(.workflow_runs[]; .conclusion == "success")' > /dev/null
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: assessment-image-${{ github.sha }}
+          path: ${{ runner.temp }}
+      - uses: azure/login@7184910d9eb2b1c5e48f7073824a90609bb9b6d6 # v2
+        with:
+          client-id: ${{ vars.AZURE_CLIENT_ID }}
+          tenant-id: ${{ vars.AZURE_TENANT_ID }}
+          subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+      - name: Publish the tested image to ACR
+        id: publish
+        run: |
+          set -euo pipefail
+          docker load < "${RUNNER_TEMP}/assessment-image.tar.gz"
+          registry="$(az acr show --name "$AZURE_ACR_NAME" --resource-group "$AZURE_RESOURCE_GROUP" --query loginServer --output tsv)"
+          az acr login --name "$AZURE_ACR_NAME"
+          image="${registry}/assessment"
+          docker tag "assessment:${GITHUB_SHA}" "${image}:${GITHUB_SHA}"
+          docker push "${image}:${GITHUB_SHA}"
+          digest="$(az acr repository show --name "$AZURE_ACR_NAME" --image "assessment:${GITHUB_SHA}" --query digest --output tsv)"
+          [[ "$digest" =~ ^sha256:[a-f0-9]{64}$ ]]
+          echo "image=${image}@${digest}" >> "$GITHUB_OUTPUT"
+          printf 'Published image: `%s@%s`\n' "$image" "$digest" >> "$GITHUB_STEP_SUMMARY"
+      - name: Release image to the existing Web App
+        if: inputs.operation == 'release'
+        env:
+          RELEASE_IMAGE: ${{ steps.publish.outputs.image }}
+        run: |
+          set -euo pipefail
+          subscription="$(az account show --query id --output tsv)"
+          config="/subscriptions/${subscription}/resourceGroups/${AZURE_RESOURCE_GROUP}/providers/Microsoft.Web/sites/${AZURE_WEBAPP_NAME}/config/web?api-version=2024-04-01"
+          previous="$(az rest --method get --url "$config" --query properties.linuxFxVersion --output tsv)"
+          [[ "$previous" == DOCKER\|* ]]
+          printf 'Previous image: `%s`\n\nRelease image: `%s`\n' "$previous" "$RELEASE_IMAGE" >> "$GITHUB_STEP_SUMMARY"
+          payload="$(jq -cn --arg image "DOCKER|$RELEASE_IMAGE" '{properties: {linuxFxVersion: $image}}')"
+          az rest --method patch --url "$config" --body "$payload" --output none
+          test "$(az rest --method get --url "$config" --query properties.linuxFxVersion --output tsv)" = "DOCKER|$RELEASE_IMAGE"
+          echo 'Image configuration updated. Restricted ingress and external smoke evidence are separate operator checks.' >> "$GITHUB_STEP_SUMMARY"
