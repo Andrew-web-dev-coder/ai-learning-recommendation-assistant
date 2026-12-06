@@ -14,12 +14,13 @@ RUN --mount=type=bind,source=.,target=/source \
     npm prune --omit=dev --no-audit --no-fund; \
     find server -name '*.test.ts' -delete; \
     mkdir /release; \
-    mv package.json package-lock.json node_modules dist server /release/
+    mv package.json package-lock.json node_modules dist server /release/; \
+    chmod -R a+rX,go-w /release
 
 FROM node-base AS production
 ENV NODE_ENV=production PORT=8080
 WORKDIR /app
-COPY --chown=node:node --from=build /release/ ./
+COPY --from=build /release/ ./
 USER node
 EXPOSE 8080
 # Run the npm start entry point directly so Node receives container signals.
