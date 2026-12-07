@@ -40,7 +40,7 @@ jobs:
           node-version: '24'
           cache: npm
       - name: Test production approval policy offline
-        run: node --test tests/production-approval.test.mjs
+        run: node --test tests/production-approval.check.mjs
       - run: npm ci
       - run: npx playwright install --with-deps chromium
       - name: Compile infrastructure offline
