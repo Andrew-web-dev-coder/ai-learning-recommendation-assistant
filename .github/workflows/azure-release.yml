@@ -102,10 +102,6 @@ jobs:
     concurrency:
       group: and-13-production
       cancel-in-progress: false
-    env:
-      AZURE_ACR_NAME: ${{ vars.AZURE_ACR_NAME }}
-      AZURE_WEBAPP_NAME: ${{ vars.AZURE_WEBAPP_NAME }}
-      AZURE_RESOURCE_GROUP: ${{ vars.AZURE_RESOURCE_GROUP }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
@@ -142,6 +138,9 @@ jobs:
           subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
       - name: Publish the tested image to ACR
         id: publish
+        env:
+          AZURE_ACR_NAME: ${{ vars.AZURE_ACR_NAME }}
+          AZURE_RESOURCE_GROUP: ${{ vars.AZURE_RESOURCE_GROUP }}
         run: |
           set -euo pipefail
           docker load < "${RUNNER_TEMP}/assessment-image.tar.gz"
@@ -160,6 +159,8 @@ jobs:
         if: inputs.operation == 'release'
         env:
           RELEASE_IMAGE: ${{ steps.publish.outputs.image }}
+          AZURE_WEBAPP_NAME: ${{ vars.AZURE_WEBAPP_NAME }}
+          AZURE_RESOURCE_GROUP: ${{ vars.AZURE_RESOURCE_GROUP }}
         run: |
           set -euo pipefail
           subscription="$(az account show --query id --output tsv)"
