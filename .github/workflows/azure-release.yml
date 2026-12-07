@@ -6,6 +6,10 @@ on:
     branches: [main]
   workflow_dispatch:
     inputs:
+      authorize_production:
+        description: Authorize this dispatch to reach the production approval gate
+        type: boolean
+        default: false
       operation:
         description: Publish a first image or release to the existing Web App
         type: choice
@@ -76,17 +80,17 @@ jobs:
           CONTRACT_DB_URL: postgresql://container_test:container_test_only@127.0.0.1:${{ job.services.postgres.ports['5432'] }}/postgres
         run: APP_SERVICE_TEST_IMAGE="assessment:${GITHUB_SHA}" npm exec -- playwright test
       - name: Save tested release image
-        if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
+        if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.authorize_production && github.actor == github.repository_owner
         run: docker save "assessment:${GITHUB_SHA}" | gzip > "${RUNNER_TEMP}/assessment-image.tar.gz"
       - uses: actions/upload-artifact@v4
-        if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
+        if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.authorize_production && github.actor == github.repository_owner
         with:
           name: assessment-image-${{ github.sha }}
           path: ${{ runner.temp }}/assessment-image.tar.gz
           retention-days: 1
 
   production:
-    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && github.actor == github.repository_owner
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.authorize_production && github.actor == github.repository_owner
     needs: validate
     runs-on: ubuntu-latest
     timeout-minutes: 15
@@ -108,6 +112,7 @@ jobs:
           persist-credentials: false
       - name: Verify the solo production approval
         env:
+          DISPATCH_AUTHORIZED: ${{ inputs.authorize_production }}
           APPROVAL_MODE: ${{ vars.AZURE_PRODUCTION_APPROVAL_MODE }}
           RELEASE_ENABLED: ${{ vars.AZURE_PRODUCTION_RELEASE_ENABLED }}
           GH_TOKEN: ${{ github.token }}
@@ -144,6 +149,8 @@ jobs:
           az acr login --name "$AZURE_ACR_NAME"
           image="${registry}/assessment"
           docker tag "assessment:${GITHUB_SHA}" "${image}:${GITHUB_SHA}"
+          curl -fsS "${GITHUB_API_URL}/repos/${GITHUB_REPOSITORY}/branches/main" |
+            jq -e --arg sha "$GITHUB_SHA" '.protected == true and .commit.sha == $sha' > /dev/null
           docker push "${image}:${GITHUB_SHA}"
           digest="$(az acr repository show --name "$AZURE_ACR_NAME" --image "assessment:${GITHUB_SHA}" --query digest --output tsv)"
           [[ "$digest" =~ ^sha256:[a-f0-9]{64}$ ]]
@@ -161,6 +168,8 @@ jobs:
           [[ "$previous" == DOCKER\|* ]]
           printf 'Previous image: `%s`\n\nRelease image: `%s`\n' "$previous" "$RELEASE_IMAGE" >> "$GITHUB_STEP_SUMMARY"
           payload="$(jq -cn --arg image "DOCKER|$RELEASE_IMAGE" '{properties: {linuxFxVersion: $image}}')"
+          curl -fsS "${GITHUB_API_URL}/repos/${GITHUB_REPOSITORY}/branches/main" |
+            jq -e --arg sha "$GITHUB_SHA" '.protected == true and .commit.sha == $sha' > /dev/null
           az rest --method patch --url "$config" --body "$payload" --output none
           test "$(az rest --method get --url "$config" --query properties.linuxFxVersion --output tsv)" = "DOCKER|$RELEASE_IMAGE"
           echo 'Image configuration updated. Restricted ingress and external smoke evidence are separate operator checks.' >> "$GITHUB_STEP_SUMMARY"

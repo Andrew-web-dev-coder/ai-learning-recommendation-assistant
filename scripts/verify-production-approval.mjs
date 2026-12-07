@@ -10,7 +10,7 @@ export function verifyProductionApproval({ branch, environment, policies, approv
   if (context.mode !== 'owner-self-approval' || context.enabled !== 'true') {
     throw new Error('Production requires explicit owner-mode opt-in and release enablement.');
   }
-  if (context.event !== 'workflow_dispatch' || context.ref !== 'refs/heads/main' || context.attempt !== '1' ||
+  if (context.authorized !== 'true' || context.event !== 'workflow_dispatch' || context.ref !== 'refs/heads/main' || context.attempt !== '1' ||
       !matchesOwner(context.actor, context.owner)) {
     throw new Error('The owner must make a fresh manual dispatch from main.');
   }
@@ -37,8 +37,10 @@ export function verifyProductionApproval({ branch, environment, policies, approv
       review.environments?.some(target => target.name === 'production' && target.id === environment.id))) {
     throw new Error('No recorded owner approval for this production run.');
   }
-  if (!ci?.workflow_runs?.some(run => run.head_sha === context.sha && run.head_branch === 'main' &&
-      run.event === 'push' && run.conclusion === 'success')) {
+  const latestCi = ci?.workflow_runs?.filter(run => run.head_sha === context.sha &&
+    run.head_branch === 'main' && run.event === 'push')
+    .sort((a, b) => b.run_number - a.run_number)[0];
+  if (latestCi?.conclusion !== 'success') {
     throw new Error('Successful post-merge CI for this main commit is required.');
   }
 }
@@ -54,6 +56,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
     context: {
       mode: process.env.APPROVAL_MODE,
       enabled: process.env.RELEASE_ENABLED,
+      authorized: process.env.DISPATCH_AUTHORIZED,
       event: process.env.GITHUB_EVENT_NAME,
       ref: process.env.GITHUB_REF,
       attempt: process.env.GITHUB_RUN_ATTEMPT,
