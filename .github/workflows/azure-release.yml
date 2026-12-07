@@ -39,6 +39,8 @@ jobs:
         with:
           node-version: '24'
           cache: npm
+      - name: Test production approval policy offline
+        run: node --test tests/production-approval.test.mjs
       - run: npm ci
       - run: npx playwright install --with-deps chromium
       - name: Compile infrastructure offline
@@ -84,7 +86,7 @@ jobs:
           retention-days: 1
 
   production:
-    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && github.actor == github.repository_owner
     needs: validate
     runs-on: ubuntu-latest
     timeout-minutes: 15
@@ -101,28 +103,29 @@ jobs:
       AZURE_WEBAPP_NAME: ${{ vars.AZURE_WEBAPP_NAME }}
       AZURE_RESOURCE_GROUP: ${{ vars.AZURE_RESOURCE_GROUP }}
     steps:
-      - name: Require owner enablement and an independent deployment approval
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - name: Verify the solo production approval
         env:
+          APPROVAL_MODE: ${{ vars.AZURE_PRODUCTION_APPROVAL_MODE }}
           RELEASE_ENABLED: ${{ vars.AZURE_PRODUCTION_RELEASE_ENABLED }}
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
+          test "$APPROVAL_MODE" = 'owner-self-approval'
           test "$RELEASE_ENABLED" = 'true'
-          # Review history is run-scoped, so a retry needs a fresh dispatch and review.
           test "$GITHUB_RUN_ATTEMPT" = '1'
-          curl --fail --silent --show-error \
-            "${GITHUB_API_URL}/repos/${GITHUB_REPOSITORY}/environments/production" |
-            jq -e 'any(.protection_rules[]; .type == "required_reviewers" and .prevent_self_review == true and (.reviewers | length > 0))' > /dev/null
-          gh api "repos/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}/approvals" |
-            jq -e --arg dispatcher "$GITHUB_ACTOR" '
-              any(.[]; .state == "approved"
-                and (.user.login | type == "string")
-                and ((.user.login | ascii_downcase) != ($dispatcher | ascii_downcase))
-                and any(.environments[]; .name == "production"))
-            ' > /dev/null
+          snapshot="$(mktemp -d)"
+          trap 'rm -rf "$snapshot"' EXIT
+          repository="${GITHUB_API_URL}/repos/${GITHUB_REPOSITORY}"
+          curl -fsS "$repository/branches/main" > "$snapshot/branch.json"
+          curl -fsS "$repository/environments/production" > "$snapshot/environment.json"
+          curl -fsS "$repository/environments/production/deployment-branch-policies" > "$snapshot/policies.json"
+          gh api "repos/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}/approvals" > "$snapshot/approvals.json"
           gh api --method GET "repos/${GITHUB_REPOSITORY}/actions/workflows/ci.yml/runs" \
-            -f head_sha="$GITHUB_SHA" -f event=push -f branch=main |
-            jq -e 'any(.workflow_runs[]; .conclusion == "success")' > /dev/null
+            -f head_sha="$GITHUB_SHA" -f event=push -f branch=main > "$snapshot/ci.json"
+          node scripts/verify-production-approval.mjs "$snapshot"
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
           name: assessment-image-${{ github.sha }}
