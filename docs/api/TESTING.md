@@ -35,6 +35,8 @@ Repeat the readiness command until it reports `accepting connections`. In PowerS
 
 The contract command also checks the real Express entry point on a free port and on an occupied port. An occupied port must produce a sanitized bind error, omit the success message, and exit with code 1. Browser fixtures reserve the application loopback port until immediately before spawning the backend. The handoff to the child process or Docker still leaves a short window before the application binds. Startup diagnostics report the child exit status, the last readiness probe result, and captured backend output.
 
+Fresh contract and browser fixtures bootstrap through the owner-only versioned SQL runner and start the application with the restricted runtime role. The contract command also checks fresh SQL integrity, adoption from each supported seeded legacy prefix, unchanged attempts, recommendations and sequence position, safe repeat execution, and rejection of schema drift and a mismatched ledger. A live API case verifies Drizzle-generated IDs above the JavaScript safe integer limit round-trip as decimal strings. The [database guide](../../database/README.md) documents how to reproduce operator adoption.
+
 ## Scenario coverage
 
 - Health and all three catalog reads validate JSON, collection contents and BIGINT strings.

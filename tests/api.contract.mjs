@@ -467,6 +467,23 @@ test('Live Express responses and PostgreSQL persistence', async t => {
     assert.equal(attempt.answer_rule_id, latest.answer_rule_id);
   });
 
+  await t.test('Drizzle round-trips generated BIGINT IDs above the JavaScript safe integer range', async () => {
+    const attemptId = '9007199254740993';
+    const recommendationId = '9007199254740995';
+    await db.query("SELECT setval('attempts_attempt_id_seq', $1::bigint, false)", [attemptId]);
+    await db.query("SELECT setval('recommendations_recommendation_id_seq', $1::bigint, false)", [recommendationId]);
+
+    const result = await request('POST', attemptPath, 201, { body: { ...pythonBody, learner_id: learnerId } });
+    assert.equal(result.attempt_id, attemptId);
+    assert.equal(result.recommendation.recommendation_id, recommendationId);
+    const saved = await request('PATCH', decisionPath, 200, {
+      id: recommendationId, body: { decision: 'accepted' },
+    });
+    assert.deepEqual(saved.recommendation, {
+      recommendation_id: recommendationId, attempt_id: attemptId, learner_decision: 'accepted',
+    });
+  });
+
 });
 
 test('Assessor authentication, ownership, CSRF, revocation and quotas', async t => {

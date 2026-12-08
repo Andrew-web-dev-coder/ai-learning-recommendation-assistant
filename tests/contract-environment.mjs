@@ -4,17 +4,12 @@ import { randomBytes, randomUUID } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { setTimeout as delay } from 'node:timers/promises';
 import pg from 'pg';
+import { migrate } from '../database/migrate.mjs';
 import { reservePort, startLocalOidc } from './local-oidc.mjs';
 
 const root = new URL('../', import.meta.url);
-const migrations = [
-  'database/migrations/001_initial_schema.sql',
-  'database/migrations/002_indexes.sql',
-  'database/migrations/003_assessor_identities.sql',
-  'database/seeds/001_reference_data.sql',
-];
 
-export async function startContractEnvironment(context, { serveFrontend, writeLimit = 30, idTokenLifetime } = {}) {
+export function contractDatabaseConfig() {
   const input = process.env.CONTRACT_DB_URL;
   assert(input, 'Set CONTRACT_DB_URL for the disposable PostgreSQL service. See docs/api/TESTING.md.');
   const url = new URL(input);
@@ -24,11 +19,15 @@ export async function startContractEnvironment(context, { serveFrontend, writeLi
     !url.search && !url.hash,
     'Use an explicit loopback postgresql://user:password@127.0.0.1:port/postgres URL.',
   );
-  const config = {
+  return {
     host: url.hostname, port: Number(url.port),
     user: decodeURIComponent(url.username), password: decodeURIComponent(url.password),
     connectionTimeoutMillis: 5000,
   };
+}
+
+export async function startContractEnvironment(context, { serveFrontend, writeLimit = 30, idTokenLifetime } = {}) {
+  const config = contractDatabaseConfig();
   const admin = new pg.Client({ ...config, database: 'postgres' });
   const database = 'contract_' + randomUUID().replaceAll('-', '');
   const runtime = 'runtime_' + database;
@@ -82,9 +81,8 @@ export async function startContractEnvironment(context, { serveFrontend, writeLi
   await db.connect();
   const identity = await db.query('SELECT current_database() AS name');
   assert.equal(identity.rows[0].name, database);
-  for (const file of migrations) {
-    await db.query(await readFile(new URL(file, root), 'utf8'));
-  }
+  await migrate(db);
+  await db.query(await readFile(new URL('database/seeds/001_reference_data.sql', root), 'utf8'));
 
   // Generated identifiers and password contain only known-safe characters.
   await admin.query(`CREATE ROLE "${runtime}" LOGIN PASSWORD '${runtimePassword}'`);

@@ -49,6 +49,8 @@ The project owner approved this runbook and read-only inspection. Obtain separat
 
    The package includes the Vite build, server source and lockfile-installed runtime dependencies. Node 24 runs the server's erasable TypeScript directly. The archive excludes local settings, tests and database files. Keep the checksum, Git SHA, CI run link and prior approved ZIP in the release record. PR runs can package GitHub's test merge commit. Match the deployed artifact to its recorded SHA.
 
+The [versioned database runner](../database/README.md) is the default for new assessment database setup or adoption. The direct SQL steps below document the legacy ordering and an operator reference. For a database initialized with the runner, seed only as documented there and keep grant and identity setup separate.
+
 2. Prepare the dedicated UTF-8 assessment database. Take or verify a restorable backup first, record the baseline, and schedule a write freeze for an existing deployment. Use a single authorized migration operator with a verified TLS connection (`PGSSLMODE=verify-full` and the trusted CA) and inject credentials through the operator's secret store. For an empty database, run the files below once in order. Each file commits independently. Record each successful file and stop on failure. After interruption verify which transactions committed before resuming.
 
    ```bash
