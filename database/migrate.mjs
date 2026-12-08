@@ -3,7 +3,7 @@ import { readFile } from 'node:fs/promises';
 import { pathToFileURL } from 'node:url';
 import pg from 'pg';
 
-const filenames = ['001_initial_schema.sql', '002_indexes.sql', '003_assessor_identities.sql'];
+const filenames = ['001_initial_schema.sql', '002_indexes.sql', '003_assessor_identities.sql', '004_stable_exercise_identity.sql'];
 const ledger = 'assessment_migrations.applied';
 const reference = 'assessment_baseline_reference';
 
@@ -61,7 +61,7 @@ export async function migrate(db, { adoptThrough } = {}) {
   const migrations = await readMigrations();
   const baseline = adoptThrough === undefined ? 0
     : migrations.findIndex(migration => migration.version === adoptThrough) + 1;
-  if (adoptThrough !== undefined && baseline === 0) throw new Error('Use an existing adoption version (001, 002, 003)');
+  if (adoptThrough !== undefined && baseline === 0) throw new Error('Use an existing adoption version (001, 002, 003, 004)');
 
   await db.query('BEGIN');
   try {
@@ -121,7 +121,7 @@ export async function migrate(db, { adoptThrough } = {}) {
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   const [option, ...extra] = process.argv.slice(2);
   if (extra.length || (option && !/^--adopt-through=\d{3}$/.test(option))) {
-    throw new Error('Usage: node database/migrate.mjs [--adopt-through=001|002|003]');
+    throw new Error('Usage: node database/migrate.mjs [--adopt-through=001|002|003|004]');
   }
   if (!process.env.PGDATABASE || !process.env.PGHOST || !process.env.PGUSER) {
     throw new Error('Supply explicit PGDATABASE, PGHOST and PGUSER for the dedicated database');

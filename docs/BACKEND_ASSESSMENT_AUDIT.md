@@ -4,6 +4,21 @@
 
 The seven criteria below come from AND-11 and the audit brief. The linked diploma knowledge base redirected an anonymous request to GitHub sign-in, so its live wording and the precise coverage convention could not be independently checked. The statuses are engineering findings. The November MVP summary and current API documents describe the backend. The October prototype appendix and practice architecture describe an earlier browser-only system. [Repository guidance](../AGENTS.md) · [README](../README.md) · [API documentation](api/README.md) · [Diploma knowledge base](https://fictional-parakeet-5v5zgoe.pages.github.io/04-technical-requirements/)
 
+## Backend layering and stable exercise identity follow-up
+
+[AND-17 / BE-05](https://linear.app/andrei-yeudakimau/issue/AND-17/be-05-complete-backend-layering-and-solid-boundaries) builds on PR #31's attempt service and [main at 8378060 after PR #33](https://github.com/Andrew-web-dev-coder/ai-learning-recommendation-assistant/commit/83780602545eb5a32c3b85a977e4222c001ad02b).
+
+| Criterion | Current evidence |
+| --- | --- |
+| Layering | Express handles HTTP, centralized errors and access. Catalog, attempt and decision services own application outcomes behind their respective persistence interfaces. PostgreSQL adapters implement the queries and atomic pending-only decision update. [Architecture and sequence diagrams](api/ARCHITECTURE.md) |
+| SOLID | The evidence matrix identifies responsibility boundaries, registry-based classification, observable adapter behavior, interface segregation and injected dependencies. [SOLID matrix](api/ARCHITECTURE.md#solid-evidence) |
+| Existing data and reseeding | Migration 004 preserves the numeric IDs, history and sequence positions of legacy fixtures. The suite verifies the three original adoption prefixes, a recorded 003 upgrade, fresh initialization, repeated seeding and rollback on duplicate backfill candidates. The production adapters classify both migrated diagnostics on IDs outside the original seed positions. [Migration and adapter checks](../tests/migration.check.mjs) |
+| API and persistence | The OpenAPI specification validates as published. Live contracts cover the existing response bodies, transactional rollback, concurrent decisions, BIGINT, OIDC, authorization, quotas and sanitized request events. [API testing guide](api/TESTING.md) |
+
+Local verification used Node 24 and disposable PostgreSQL 17.12. The complete unit suite passed 145 tests. The scoped run passed 64 tests with 96/96 covered lines, meeting the 70% per-file threshold. The classifier covered 53/53 lines, the attempt service 33/33, the catalog service 6/6 and the decision service 4/4. The HTTP contract command passed 37 cases, including eight migration cases and two startup regressions. ESLint, configured formatting, build, OpenAPI validation, and WIN1251/WIN1252 seed imports passed. See the [reproduction commands](api/TESTING.md) and the pull request checks for browser and container results.
+
+Legacy diagnostics with manually altered matching fields need a reviewed identity mapping before reseeding. The test data represents initialized application schemas and supported legacy encodings. A live data inventory, production migration rehearsal and production ingress verification remain outside this assessment.
+
 ## Centralized error mapping and request events follow-up
 
 [AND-15 / BE-06](https://linear.app/andrei-yeudakimau/issue/AND-15/be-06-centralize-backend-error-mapping-and-structured-events) starts from [main at 5cf07c6 after PR #32](https://github.com/Andrew-web-dev-coder/ai-learning-recommendation-assistant/commit/5cf07c6b5d3b9c7fc3178d9316c4995b8961aaf0). The audit entries below this follow-up describe earlier revisions.

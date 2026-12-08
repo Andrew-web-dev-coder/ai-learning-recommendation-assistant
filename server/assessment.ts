@@ -119,68 +119,57 @@ function assessLithuanianAnswer(submittedAnswer: string): AssessmentStatus {
   return judgments.has('correct') ? 'correct' : 'incorrect';
 }
 
-export function assessAnswer(
-  exerciseId: number,
-  submittedAnswer: string
-): AssessmentResult {
+function assessPython(answer: string): AssessmentResult | undefined {
+  const correctAnswers = [
+    'i need to convert the string into an integer',
+    'the string must be converted to an integer',
+    'a string cannot be directly compared with an integer using >= in python 3',
+    'python cannot compare a string and an integer directly',
+    'the error happens because a string is compared with an integer',
+  ];
+
+  const incorrectAnswers = [
+    'python compares strings and integers automatically',
+    'python automatically compares strings and integers',
+    'python automatically converts strings to integers',
+    'there is no error',
+  ];
+
+  if (matchesAny(answer, correctAnswers)) {
+    return result(
+      'correct',
+      'Matches an approved correct-answer variant'
+    );
+  }
+
+  if (matchesAny(answer, incorrectAnswers)) {
+    return result(
+      'incorrect',
+      'Matches an approved Python misconception'
+    );
+  }
+}
+
+function assessLithuanian(_answer: string, submittedAnswer: string): AssessmentResult | undefined {
+  const status = assessLithuanianAnswer(submittedAnswer);
+  if (status === 'correct') {
+    return result(status, 'Matches an approved Lithuanian grammar answer');
+  }
+  if (status === 'incorrect') {
+    return result(status, 'Matches an approved Lithuanian grammar misconception');
+  }
+}
+
+const classifiers = new Map<string, (answer: string, submittedAnswer: string) => AssessmentResult | undefined>([
+  ['python-type-mismatch', assessPython],
+  ['lithuanian-accusative-case', assessLithuanian],
+]);
+
+export function assessAnswer(exerciseCode: string | null, submittedAnswer: string): AssessmentResult {
   const answer = normalize(submittedAnswer);
+  if (!answer) return result('uncertain', 'Empty answer');
 
-  if (!answer) {
-    return result('uncertain', 'Empty answer');
-  }
-
-  // ==========================================
-  // Exercise 1: Python type mismatch
-  // ==========================================
-
-  if (exerciseId === 1) {
-    const correctAnswers = [
-      'i need to convert the string into an integer',
-      'the string must be converted to an integer',
-      'a string cannot be directly compared with an integer using >= in python 3',
-      'python cannot compare a string and an integer directly',
-      'the error happens because a string is compared with an integer',
-    ];
-
-    const incorrectAnswers = [
-      'python compares strings and integers automatically',
-      'python automatically compares strings and integers',
-      'python automatically converts strings to integers',
-      'there is no error',
-    ];
-
-    if (matchesAny(answer, correctAnswers)) {
-      return result(
-        'correct',
-        'Matches an approved correct-answer variant'
-      );
-    }
-
-    if (matchesAny(answer, incorrectAnswers)) {
-      return result(
-        'incorrect',
-        'Matches an approved Python misconception'
-      );
-    }
-  }
-
-  // ==========================================
-  // Exercise 2: Lithuanian accusative case
-  // ==========================================
-
-  if (exerciseId === 2) {
-    const status = assessLithuanianAnswer(submittedAnswer);
-    if (status === 'correct') {
-      return result(status, 'Matches an approved Lithuanian grammar answer');
-    }
-    if (status === 'incorrect') {
-      return result(status, 'Matches an approved Lithuanian grammar misconception');
-    }
-  }
-
-  // Unknown answers must not be guessed.
-  return result(
-    'uncertain',
-    'Answer does not match an approved assessment pattern'
-  );
+  const classifier = exerciseCode === null ? undefined : classifiers.get(exerciseCode);
+  return classifier?.(answer, submittedAnswer)
+    ?? result('uncertain', 'Answer does not match an approved assessment pattern');
 }

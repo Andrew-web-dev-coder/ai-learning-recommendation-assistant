@@ -56,6 +56,7 @@ export const contentSnippets = pgTable('content_snippets', {
 export const exercises = pgTable('exercises', {
   exerciseId: id('exercise_id').primaryKey().generatedAlwaysAsIdentity(),
   topicId: id('topic_id').notNull().references(() => topics.topicId),
+  exerciseCode: text('exercise_code').unique('exercises_exercise_code_key'),
   prompt: text('prompt').notNull(),
   exerciseType: varchar('exercise_type', { length: 30, enum: ['code', 'text', 'multiple_choice'] }).notNull(),
   isActive: boolean('is_active').notNull().default(true),

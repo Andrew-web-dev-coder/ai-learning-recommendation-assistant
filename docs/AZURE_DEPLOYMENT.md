@@ -66,6 +66,7 @@ The [versioned database runner](../database/README.md) is the default for new as
      database/migrations/001_initial_schema.sql \
      database/migrations/002_indexes.sql \
      database/migrations/003_assessor_identities.sql \
+     database/migrations/004_stable_exercise_identity.sql \
      database/seeds/001_reference_data.sql
    do
      PGCLIENTENCODING=UTF8 psql -X -v ON_ERROR_STOP=1 --dbname="${ASSESSMENT_DB:?}" -f "$file"

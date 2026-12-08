@@ -3,7 +3,9 @@ import express from 'express';
 import { configureAccess } from './access.ts';
 import { handleHttpError, sendHttpError } from './http-errors.ts';
 import { observeRequest, routes } from './request-events.ts';
-import { courseExists, listActiveExercises, listCourses, listTopics } from './catalog-postgres.ts';
+import { createCatalogService } from './catalog-service.ts';
+import { postgresCatalogRepository } from './catalog-postgres.ts';
+import { postgresDecisionRepository } from './decision-postgres.ts';
 import { pool } from './db.ts';
 import { submitDiagnosticAttempt } from './attempt-service.ts';
 import { postgresAttemptPersistence } from './attempt-postgres.ts';
@@ -11,6 +13,7 @@ import { saveDecision } from './recommendations.ts';
 import { configureHosting, mountFrontend } from './hosting.ts';
 
 const app = express();
+const catalog = createCatalogService(postgresCatalogRepository);
 const PORT = Number(process.env.PORT ?? 3001);
 
 // ==========================================
@@ -56,7 +59,7 @@ app.get(routes.health, async (_req, res) => {
 
 app.get(routes.courses, async (_req, res) => {
   try {
-    const courses = await listCourses();
+    const courses = await catalog.listCourses();
 
     res.json({
       status: 'ok',
@@ -81,12 +84,11 @@ app.get(routes.topics, async (req, res) => {
       return;
     }
 
-    if (!(await courseExists(courseId))) {
+    const topics = await catalog.listTopics(courseId);
+    if (topics === null) {
       sendHttpError(res, 'course_missing');
       return;
     }
-
-    const topics = await listTopics(courseId);
 
     res.json({
       status: 'ok',
@@ -112,12 +114,11 @@ app.get(routes.exercises, async (req, res) => {
       return;
     }
 
-    if (!(await courseExists(courseId))) {
+    const exercises = await catalog.listExercises(courseId);
+    if (exercises === null) {
       sendHttpError(res, 'course_missing');
       return;
     }
-
-    const exercises = await listActiveExercises(courseId);
 
     res.json({
       status: 'ok',
@@ -222,7 +223,7 @@ app.patch(routes.decision, async (req, res) => {
   }
 
   try {
-    const result = await saveDecision(res.locals.learnerId, recommendationId, decision);
+    const result = await saveDecision(postgresDecisionRepository, res.locals.learnerId, recommendationId, decision);
     if (result.status === 'missing') {
       sendHttpError(res, 'recommendation_missing');
       return;
