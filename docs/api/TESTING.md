@@ -45,7 +45,7 @@ Fresh contract and browser fixtures bootstrap through the owner-only versioned S
 - Acceptance, rejection, repeats and competing decisions validate 200/409, matching database state and the pending-only update.
 - Input and reference checks exercise ID boundaries, unsafe numeric input, empty and whitespace text, UTF-16 size limits, missing course, learner, exercise or recommendation, inactive exercises and invalid decisions.
 - Uncertainty and absent assessment, category or recommendation rules validate distinct 422 payloads and unchanged row counts. A fixture constraint forces a recommendation insert failure to verify the 500 rollback path.
-- Middleware checks validate sanitized JSON 400, 413 and 415 responses.
+- Middleware checks validate sanitized JSON 400, 413 and 415 responses. The request-event regression captures backend stdout and stderr, matches response IDs to the exact success and failure event fields, and checks server-generated IDs, route templates, duration and sensitive-data exclusion. It forces both an unexpected access-layer failure and a PostgreSQL exception whose diagnostic detail contains the submitted answer.
 - Access cases verify OIDC state validation, unmapped and revoked identities, anonymous writes, CSRF, cross-learner decisions, logout invalidation, both request quotas and sanitized 503 readiness failures.
 - Run `npx playwright install chromium` and `npm run test:e2e` with the same `CONTRACT_DB_URL` for browser checks. The browser suite uses the same local OIDC and live PostgreSQL harness and includes browser sign-in and logout.
 

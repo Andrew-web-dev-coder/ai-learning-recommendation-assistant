@@ -4,6 +4,8 @@ import createMemoryStore from 'memorystore';
 import { rateLimit } from 'express-rate-limit';
 import * as oidc from 'openid-client';
 import { pool } from './db.ts';
+import { sendHttpError } from './http-errors.ts';
+import { logServiceEvent, routes } from './request-events.ts';
 import { isLoopbackHttp, permitsRequestOrigin, usesLoopbackDevelopment } from './access-policy.ts';
 
 declare module 'express-session' {
@@ -36,9 +38,13 @@ function limiter(limit: number, keyGenerator?: (req: Request) => string) {
     limit,
     standardHeaders: 'draft-8',
     legacyHeaders: false,
+    logger: {
+      warn: () => logServiceEvent('rate_limit_warning'),
+      error: () => logServiceEvent('rate_limit_error'),
+    },
     ...(keyGenerator && { keyGenerator }),
     handler: (_req, res) => {
-      res.status(429).json({ status: 'error', message: 'Too many requests' });
+      sendHttpError(res, 'rate_limited');
     },
   });
 }
@@ -81,7 +87,7 @@ export async function configureAccess(app: Express) {
     throw new Error('Invalid OIDC authorization endpoint');
   }
   const issuerId = config.serverMetadata().issuer;
-  const callback = new URL('/api/auth/callback', site);
+  const callback = new URL(routes.callback, site);
   const cookie = local ? 'assessor.dev' : '__Host-assessor';
   const cookieOptions = { httpOnly: true, secure: !local, sameSite: 'lax' as const, path: '/' };
   const writes = limiter(rateLimitSetting('API_WRITE_LIMIT', 30), req => req.session.assessor!.subject);
@@ -111,7 +117,7 @@ export async function configureAccess(app: Express) {
   });
   app.use('/api', limiter(rateLimitSetting('API_IP_LIMIT', 120)), (req, res, next) => {
     if (!permitsRequestOrigin(req.method, req.get('Origin'), site)) {
-      res.status(403).json({ status: 'error', message: 'Invalid request origin' });
+      sendHttpError(res, 'invalid_origin');
       return;
     }
     next();
@@ -126,7 +132,7 @@ export async function configureAccess(app: Express) {
     cookie: { ...cookieOptions, maxAge: sessionLifetime },
   }));
 
-  app.get('/api/auth/login', async (req, res) => {
+  app.get(routes.login, async (req, res) => {
     res.set('Referrer-Policy', 'no-referrer');
     if (await sessionLearner(req)) {
       res.redirect(303, '/courses');
@@ -150,11 +156,11 @@ export async function configureAccess(app: Express) {
     res.redirect(url.href);
   });
 
-  app.get('/api/auth/callback', async (req, res) => {
+  app.get(routes.callback, async (req, res) => {
     res.set('Referrer-Policy', 'no-referrer');
     const login = req.session.login;
     if (req.session.assessor || !login || login.expires <= Date.now()) {
-      res.status(401).json({ status: 'error', message: 'Sign-in failed' });
+      sendHttpError(res, 'sign_in_failed');
       return;
     }
     const current = new URL(callback);
@@ -172,10 +178,11 @@ export async function configureAccess(app: Express) {
       subject = claims?.sub;
       expiry = claims?.exp;
     } catch {
-      console.warn(JSON.stringify({ event: 'oidc_callback_rejected' }));
+      sendHttpError(res, 'oidc_callback_rejected');
+      return;
     }
     if (!subject || !expiry || !(await learnerFor(subject))) {
-      res.status(401).json({ status: 'error', message: 'Sign-in failed' });
+      sendHttpError(res, 'sign_in_failed');
       return;
     }
     const expires = Math.min(Date.now() + sessionLifetime, expiry * 1000);
@@ -185,7 +192,7 @@ export async function configureAccess(app: Express) {
       req.session.reload(error => resolve(!error && req.session.login?.state === login.state));
     });
     if (!stillCurrent || expires <= Date.now()) {
-      res.status(401).json({ status: 'error', message: 'Sign-in failed' });
+      sendHttpError(res, 'sign_in_failed');
       return;
     }
     await rotateSession(req);
@@ -193,7 +200,7 @@ export async function configureAccess(app: Express) {
     res.redirect(303, '/courses');
   });
 
-  app.post('/api/auth/logout', async (req, res) => {
+  app.post(routes.logout, async (req, res) => {
     await new Promise<void>((resolve, reject) => {
       req.session.destroy(error => error ? reject(error) : resolve());
     });
@@ -204,7 +211,7 @@ export async function configureAccess(app: Express) {
     if (req.path === '/health' && ['GET', 'HEAD'].includes(req.method)) return next();
     const learner = await sessionLearner(req);
     if (!learner) {
-      res.status(401).json({ status: 'error', message: 'Sign-in required' });
+      sendHttpError(res, 'sign_in_required');
       return;
     }
     res.locals.learnerId = learner;
@@ -212,5 +219,5 @@ export async function configureAccess(app: Express) {
     next();
   });
 
-  app.get('/api/auth/session', (_req, res) => res.json({ status: 'ok' }));
+  app.get(routes.session, (_req, res) => res.json({ status: 'ok' }));
 }

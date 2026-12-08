@@ -3,6 +3,9 @@ import { isIP } from 'node:net';
 import { fileURLToPath } from 'node:url';
 import express, { type Express } from 'express';
 
+import { sendHttpError } from './http-errors.ts';
+import { routes } from './request-events.ts';
+
 const frontend = fileURLToPath(new URL('../dist/', import.meta.url));
 
 export function configureHosting(app: Express) {
@@ -47,14 +50,14 @@ export function configureHosting(app: Express) {
 export function mountFrontend(app: Express) {
   // Keep API misses out of the browser router, including authenticated misses.
   app.use('/api', (_req, res) => {
-    res.status(404).json({ status: 'error', message: 'Route not found' });
+    sendHttpError(res, 'route_not_found');
   });
   if (!process.argv.includes('--serve-frontend')) return;
-  app.use('/assets', express.static(frontend + 'assets', {
+  app.use(routes.assets, express.static(frontend + 'assets', {
     immutable: true, maxAge: '1y', fallthrough: false,
   }));
   app.use(express.static(frontend, { index: false, redirect: false }));
-  app.get('/{*path}', (_req, res) => {
+  app.get(routes.frontend, (_req, res) => {
     res.sendFile(frontend + 'index.html', { cacheControl: false, headers: { 'Cache-Control': 'no-cache' } });
   });
 }
