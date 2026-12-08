@@ -4,7 +4,36 @@
 
 The seven criteria below come from AND-11 and the audit brief. The linked diploma knowledge base redirected an anonymous request to GitHub sign-in, so its live wording and the precise coverage convention could not be independently checked. The statuses are engineering findings. The November MVP summary and current API documents describe the backend. The October prototype appendix and practice architecture describe an earlier browser-only system. [Repository guidance](../AGENTS.md) · [README](../README.md) · [API documentation](api/README.md) · [Diploma knowledge base](https://fictional-parakeet-5v5zgoe.pages.github.io/04-technical-requirements/)
 
-## Assessment evidence matrix
+## December 8 diagnostic attempt service follow-up
+
+This update compares the diagnostic attempt extraction with [audited main at a6d1a24](https://github.com/Andrew-web-dev-coder/ai-learning-recommendation-assistant/commit/a6d1a245f3cc2e24c2b90689f525012eff7aba72). The original December 4 evidence is retained below.
+
+| Current requirement | Status and evidence |
+| --- | --- |
+| Modern framework | Verified locally. The Node 24 TypeScript build and live Express contracts passed. |
+| Database and ORM | Partial. The [attempt adapter](../server/attempt-postgres.ts) isolates parameterized PostgreSQL access. The live contract and SQL tests passed. ORM adoption remains open. |
+| Layering and SOLID | Attempt workflow complete. The [service](../server/attempt-service.ts) owns the workflow and transaction outcome behind an injectable interface. Express still maps HTTP outcomes and owns the existing security middleware. Catalog access and decision persistence still use the concrete pool. |
+| API documentation | Verified locally. The existing [OpenAPI document](api/openapi.json) was exercised by the 25 passing contract tests. |
+| Centralized errors | Partial. Existing error response behavior is covered by the contracts. Shared mapping across the remaining routes is still open. |
+| Structured logging | Partial. Existing sanitized event names are preserved. Consistent request correlation and deployed log evidence remain open. |
+| External deployment | Blocked pending authorized release and independent HTTPS verification. The results here are local. |
+| Business logic unit coverage | The defined scope passed the per-file ≥70% line threshold. The [unit coverage gate](../vitest.business.config.ts) measured 90/90 lines across the classifier, attempt service and decision outcome module. |
+
+### Coverage before and after
+
+| Unit line coverage scope | Audited main | After extraction |
+| --- | ---: | ---: |
+| Classifier | 54/54 (100%) | 54/54 (100%) |
+| Attempt orchestration | 0/143 for the entire Express module containing the old handler | 32/32 (100%) for the extracted service |
+| Decision outcome module | 0/4 (0%) | 4/4 (100%) |
+| Workflow-bearing files | 54/201 (26.87%) including the entire Express module | 90/90 (100%) over the three scoped modules |
+| All backend source | 85/349 (24.35%) | 121/369 (32.79%) |
+
+The workflow denominator changed because the attempt logic now resides in its own module. The baseline uses the audited main V8 report and the after figures use the same Vitest/V8 version, 5.0.3. See the [reproduction commands and coverage boundaries](api/TESTING.md#reproduce-business-logic-coverage). For the broad comparison, run `npm test -- server/ --coverage --coverage.include='server/**/*.ts' --coverage.exclude='**/*.test.ts' --coverage.reporter=json-summary`. At the baseline, install the matching V8 provider separately as described in the original audit below.
+
+On Node 24 and PostgreSQL 17.12, the TypeScript build and strict type-check of the new tests and coverage config passed, along with ESLint and formatting. Vitest passed 137 tests, including 56 in the coverage run. The 25 live HTTP contract cases and both substantive PostgreSQL SQL suites passed. The added live fixture verifies rule selection with a newer assessment rule, an inactive better-priority recommendation, and two active recommendations tied on priority. Existing contracts exercise rollback, concurrent decisions and assessor authorization. A connection loss during COMMIT can still leave the client unsure whether a write landed. The POST has no idempotency key, so retry handling remains open.
+
+## Original December 4 assessment evidence matrix
 
 | Requirement | Implementation location and evidence | Verification method | Status |
 | --- | --- | --- | --- |

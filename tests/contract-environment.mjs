@@ -4,7 +4,7 @@ import { randomBytes, randomUUID } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { setTimeout as delay } from 'node:timers/promises';
 import pg from 'pg';
-import { availablePort, startLocalOidc } from './local-oidc.mjs';
+import { reservePort, startLocalOidc } from './local-oidc.mjs';
 
 const root = new URL('../', import.meta.url);
 const migrations = [
@@ -92,18 +92,27 @@ export async function startContractEnvironment(context, { serveFrontend, writeLi
   const grants = await readFile(new URL('database/deployment/runtime-grants.sql', root), 'utf8');
   await db.query(grants.replaceAll(':"DBNAME"', `"${database}"`).replaceAll(':"runtime_role"', `"${runtime}"`));
 
-  const port = await availablePort();
+  await db.query(`INSERT INTO learners (learner_id, learner_code) OVERRIDING SYSTEM VALUE
+    VALUES (9007199254740992, 'DEMO_LEARNER_002')`);
+
+  const reservation = await reservePort();
+  const { port } = reservation;
   const origin = `http://127.0.0.1:${port}`;
   const appOrigin = origin;
   const startup = release ? ['run', 'start'] : ['server/index.ts', ...(serveFrontend ? ['--serve-frontend'] : [])];
   const clientId = 'assessment';
   const clientSecret = randomBytes(32).toString('base64url');
-  oidc = await startLocalOidc({ port: await availablePort(), appOrigin, clientId, clientSecret, idTokenLifetime });
-  await db.query(`INSERT INTO learners (learner_id, learner_code) OVERRIDING SYSTEM VALUE
-    VALUES (9007199254740992, 'DEMO_LEARNER_002')`);
-  await db.query(`INSERT INTO assessor_identities (issuer, subject, learner_id)
-    SELECT $1, CASE learner_code WHEN 'DEMO_LEARNER_001' THEN 'demo-assessor' ELSE 'second-assessor' END, learner_id
-    FROM learners WHERE learner_code IN ('DEMO_LEARNER_001', 'DEMO_LEARNER_002')`, [oidc.issuer]);
+  try {
+    const issuer = await reservePort();
+    await issuer.release();
+    oidc = await startLocalOidc({ port: issuer.port, appOrigin, clientId, clientSecret, idTokenLifetime });
+    await db.query(`INSERT INTO assessor_identities (issuer, subject, learner_id)
+      SELECT $1, CASE learner_code WHEN 'DEMO_LEARNER_001' THEN 'demo-assessor' ELSE 'second-assessor' END, learner_id
+      FROM learners WHERE learner_code IN ('DEMO_LEARNER_001', 'DEMO_LEARNER_002')`, [oidc.issuer]);
+  } catch (error) {
+    await reservation.release();
+    throw error;
+  }
   // npm start is the Azure entry point. Capture and terminate its process group
   // so its Node child exits before the disposable database is dropped.
   const appEnv = {
@@ -121,36 +130,63 @@ export async function startContractEnvironment(context, { serveFrontend, writeLi
     ...Object.keys(appEnv).flatMap(name => ['--env', name]),
     image,
   ];
+  // Hold the port through OIDC and database setup. Node and Docker need to bind
+  // their own listener, so release immediately before starting the process.
+  await reservation.release();
   server = spawn(image ? 'docker' : release ? 'npm' : process.execPath, dockerArgs || startup, {
     cwd: release || root,
     detached: Boolean(release),
     env: { ...process.env, ...appEnv },
     stdio: ['ignore', 'pipe', 'pipe'],
   });
-  serverClosed = new Promise(resolve => server.once('close', resolve));
-  server.on('error', error => { serverLog += error.message; });
+  let exitStatus;
+  let spawnError;
+  serverClosed = new Promise(resolve => server.once('close', (code, signal) => {
+    exitStatus = { code, signal };
+    resolve();
+  }));
+  server.on('error', error => { spawnError = error.code ?? error.name; });
   for (const stream of [server.stdout, server.stderr]) {
     stream.on('data', chunk => { serverLog = (serverLog + chunk).slice(-8000); });
   }
 
   const deadline = Date.now() + 15000;
-  // Wait for the actual child to bind before probing, then verify DB identity.
-  while (Date.now() < deadline && server.exitCode === null && !server.killed) {
+  let lastProbe = 'not attempted (waiting for the bind confirmation)';
+  while (Date.now() < deadline && server.exitCode === null && server.signalCode === null && !spawnError) {
     if (serverLog.includes(`Backend running at http://localhost:${port}`)) {
       const response = await fetch(origin + '/api/health', { signal: AbortSignal.timeout(1000) })
-        .catch(() => null);
-      if (response?.ok) {
-        assert.deepEqual(await response.json(), { status: 'ok' });
-        const disableDatabase = async () => {
-          await db.end();
-          db = undefined;
-          await admin.query(`ALTER DATABASE "${database}" ALLOW_CONNECTIONS false`);
-          await admin.query('SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname = $1', [database]);
-        };
-        return { db, origin, database, appOrigin, disableDatabase };
+        .catch(error => {
+          lastProbe = error.cause?.code ?? error.name;
+          return null;
+        });
+      if (response) {
+        lastProbe = `HTTP ${response.status}`;
+        if (response.ok) {
+          try {
+            assert.deepEqual(await response.json(), { status: 'ok' });
+          } catch (error) {
+            lastProbe += ` (invalid readiness body: ${error.name})`;
+            break;
+          }
+          const disableDatabase = async () => {
+            await db.end();
+            db = undefined;
+            await admin.query(`ALTER DATABASE "${database}" ALLOW_CONNECTIONS false`);
+            await admin.query('SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname = $1', [database]);
+          };
+          return { db, origin, database, appOrigin, disableDatabase };
+        } else {
+          await response.body?.cancel();
+        }
       }
     }
     await delay(100);
   }
-  throw new Error(`API readiness failed. Backend output:\n${serverLog}`);
+  if (spawnError || server.exitCode !== null || server.signalCode !== null) await serverClosed;
+  const processStatus = spawnError ? `spawn error ${spawnError}`
+    : exitStatus ? `code=${exitStatus.code}, signal=${exitStatus.signal}` : 'still running';
+  throw new Error(
+    `API readiness failed. Child process: ${processStatus}. Last readiness probe: ${lastProbe}.\n`
+    + `Backend output:\n${serverLog || '(none)'}`,
+  );
 }

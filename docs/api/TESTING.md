@@ -5,12 +5,19 @@
 | Layer | Tool and command | Evidence |
 | --- | --- | --- |
 | Specification | `npx --yes @apidevtools/swagger-cli@4.0.4 validate docs/api/openapi.json` | OpenAPI structure and resolvable references. Swagger Editor can inspect the same document interactively. |
-| Unit | `npm run test` | Vitest checks normalized Python and Lithuanian classifications and the legacy learning module. |
+| Unit | `npm run test` | Vitest checks classifications, attempt orchestration, decision outcomes and the legacy learning module. |
+| Business logic coverage | `npm run test:coverage` | V8 unit coverage enforces at least 70% line coverage in each scoped module. |
 | HTTP contract | `npm run test:contract` | Node's test runner sends real requests to Express and checks actual status, media type and body against the corresponding OpenAPI operation. |
 | Persistence | Same HTTP contract command | PostgreSQL assertions verify committed rows, exact decision state, and rollback. A separate fixture database is created per invocation. |
 | Build and static analysis | `npm run lint` and `npm run build` | Existing project checks and Vite build. |
 
 The [contract suite](../../tests/api.contract.mjs) selects the declared response for the observed HTTP method, path, status and media type, then uses the OpenAPI-aware `openapi-response-validator` to resolve component schemas and validate the body. Required fields, identifier types, enums, `oneOf` branches and nullability are checked. Scenario assertions check precise messages, recommendation contents, seeded values and side effects. Published response examples are also passed through the same schema validator. Published write examples are replayed against Express with IDs resolved from the isolated database. Invalid requests exercise the actual implementation's validation.
+
+## Reproduce business logic coverage
+
+Run `npm ci` and `npm run test:coverage` with Node 24. The command writes a terminal summary, JSON counts to `coverage/business/coverage-summary.json`, and an HTML report at `coverage/business/index.html`. The [coverage configuration](../../vitest.business.config.ts) lists the classifier, the diagnostic attempt service, and the decision outcome module. It runs their unit tests and enforces a 70% line threshold for each source file, including files with no executed lines. Update the scope when adding business logic modules.
+
+The service tests use the real classifier and a fake transaction. They verify the use of the latest assessment rule and preferred recommendation returned by persistence. SQL rule ordering, writes, transaction atomicity and concurrent decisions are verified independently against live PostgreSQL. HTTP handlers, authentication, deployment and database adapters are outside the unit coverage gate. The [assessment evidence matrix](../BACKEND_ASSESSMENT_AUDIT.md#december-8-diagnostic-attempt-service-follow-up) records the baseline and current counts.
 
 ## Reproduce locally
 
@@ -26,9 +33,12 @@ docker stop api-contract-postgres
 
 Repeat the readiness command until it reports `accepting connections`. In PowerShell, set `$env:CONTRACT_DB_URL = 'postgresql://contract:local_contract_only@127.0.0.1:55432/postgres'` before `npm run test:contract`, then remove it with `Remove-Item Env:CONTRACT_DB_URL`. Use a dedicated local or CI service with permission to create and drop its own databases and roles. The [test harness](../../tests/contract-environment.mjs) requires an explicit loopback URL to the service maintenance database. It creates a uniquely named database from `template0`, loads the schema, indexes, identity migration and reference seed, provisions synthetic mappings and the deployment runtime grants, starts a loopback OIDC provider and Express, and verifies readiness and database identity. Only the database created by the current invocation receives fixture mutations or cleanup. Run the full suite because later scenarios use fixture IDs discovered earlier. The test process terminates its backend and drops its database on normal exit, including test assertion failures. The disposable container removes any leftover databases if execution is interrupted.
 
+The contract command also checks the real Express entry point on a free port and on an occupied port. An occupied port must produce a sanitized bind error, omit the success message, and exit with code 1. Browser fixtures reserve the application loopback port until immediately before spawning the backend. The handoff to the child process or Docker still leaves a short window before the application binds. Startup diagnostics report the child exit status, the last readiness probe result, and captured backend output.
+
 ## Scenario coverage
 
 - Health and all three catalog reads validate JSON, collection contents and BIGINT strings.
+- Competing rule fixtures verify latest assessment version, active recommendation filtering, priority and rule ID tie-breaking against PostgreSQL.
 - Correct and incorrect outcomes for both diagnostics validate schema variants, null values, rule explanations and committed rows.
 - Acceptance, rejection, repeats and competing decisions validate 200/409, matching database state and the pending-only update.
 - Input and reference checks exercise ID boundaries, unsafe numeric input, empty and whitespace text, UTF-16 size limits, missing course, learner, exercise or recommendation, inactive exercises and invalid decisions.
