@@ -3,7 +3,8 @@ import express from 'express';
 import { configureAccess } from './access.ts';
 import type { ErrorRequestHandler } from 'express';
 import { pool } from './db.ts';
-import { assessAnswer } from './assessment.ts';
+import { submitDiagnosticAttempt } from './attempt-service.ts';
+import { postgresAttemptPersistence } from './attempt-postgres.ts';
 import { saveDecision } from './recommendations.ts';
 import { configureHosting, mountFrontend } from './hosting.ts';
 
@@ -228,180 +229,15 @@ app.post('/api/attempts', async (req, res) => {
     return;
   }
 
-  // Connect to PostgreSQL
-  const client = await pool.connect().catch(() => {
-    console.error(JSON.stringify({ event: 'database_connection_error' }));
-    return null;
+  const outcome = await submitDiagnosticAttempt(postgresAttemptPersistence, {
+    learnerId: learner_id, exerciseId: exercise_id, submittedAnswer: submitted_answer,
   });
 
-  if (!client) {
-    res.status(500).json({
-      status: 'error',
-      message: 'Database connection failed',
-    });
-    return;
-  }
-
-  let discardClient = false;
-  try {
-    await client.query('BEGIN');
-
-    // ======================================
-    // Step 1: Validate learner
-    // ======================================
-
-    const learnerResult = await client.query(
-      `SELECT learner_id
-       FROM learners
-       WHERE learner_id = $1`,
-      [learner_id]
-    );
-
-    if (learnerResult.rowCount === 0) {
-      await client.query('ROLLBACK');
-
-      res.status(404).json({
-        status: 'error',
-        message: 'Learner not found',
-      });
-      return;
-    }
-
-    // ======================================
-    // Step 2: Validate active exercise
-    // ======================================
-
-    const exerciseResult = await client.query(
-      `SELECT exercise_id
-       FROM exercises
-       WHERE exercise_id = $1
-         AND is_active = TRUE`,
-      [exercise_id]
-    );
-
-    if (exerciseResult.rowCount === 0) {
-      await client.query('ROLLBACK');
-
-      res.status(404).json({
-        status: 'error',
-        message: 'Active exercise not found',
-      });
-      return;
-    }
-
-    // ======================================
-    // Step 3: Load approved assessment rule
-    // ======================================
-
-    const ruleResult = await client.query(
-      `SELECT
-         answer_rule_id,
-         expected_answer,
-         error_category_id
-       FROM exercise_answer_rules
-       WHERE exercise_id = $1
-       ORDER BY
-         rule_version DESC,
-         answer_rule_id DESC
-       LIMIT 1`,
-      [exercise_id]
-    );
-
-    if (ruleResult.rowCount === 0) {
-      await client.query('ROLLBACK');
-
-      res.status(422).json({
-        status: 'error',
-        message: 'No assessment rule for this exercise',
-      });
-      return;
-    }
-
-    const rule = ruleResult.rows[0];
-
-    // ======================================
-    // Step 4: Run Assessment Engine
-    // ======================================
-
-    const assessment = assessAnswer(
-      exercise_id,
-      submitted_answer
-    );
-
-    // Unknown answers must not be classified
-    // as incorrect without sufficient evidence.
-    if (assessment.status === 'uncertain') {
-      await client.query('ROLLBACK');
-
-      res.status(422).json({
-        status: 'uncertain',
-        assessment_status: 'uncertain',
-        message:
-          'The submitted answer cannot be classified with sufficient confidence',
-        recommendation: null,
-      });
-      return;
-    }
-
-    const isCorrect = assessment.status === 'correct';
-
-    const errorCategoryId = isCorrect
-      ? null
-      : rule.error_category_id;
-
-    // Do not classify an error without
-    // an approved error category.
-    if (!isCorrect && errorCategoryId == null) {
-      await client.query('ROLLBACK');
-
-      res.status(422).json({
-        status: 'error',
-        message:
-          'No error category configured for this rule',
-      });
-      return;
-    }
-
-    // ======================================
-    // Step 5: Save learner attempt
-    // ======================================
-
-    const attemptResult = await client.query(
-      `INSERT INTO attempts (
-         learner_id,
-         exercise_id,
-         answer_rule_id,
-         submitted_answer,
-         is_correct,
-         error_category_id
-       )
-       VALUES ($1, $2, $3, $4, $5, $6)
-       RETURNING
-         attempt_id,
-         is_correct,
-         error_category_id`,
-      [
-        learner_id,
-        exercise_id,
-        rule.answer_rule_id,
-        submitted_answer,
-        isCorrect,
-        errorCategoryId,
-      ]
-    );
-
-    const attempt = attemptResult.rows[0];
-
-    // ======================================
-    // Step 6: Handle correct answer
-    // ======================================
-
-    if (isCorrect) {
-      await client.query('COMMIT');
-
+  switch (outcome.kind) {
+    case 'correct':
       res.status(201).json({
         status: 'ok',
-        attempt_id: attempt.attempt_id,
+        attempt_id: outcome.attemptId,
         assessment_status: 'correct',
         is_correct: true,
         error_category_id: null,
@@ -409,108 +245,50 @@ app.post('/api/attempts', async (req, res) => {
         message: 'Answer assessed as correct',
       });
       return;
-    }
-
-    // ======================================
-    // Step 7: Find approved recommendation
-    // ======================================
-
-    const recommendationResult = await client.query(
-      `SELECT
-         rr.recommendation_rule_id,
-         t.topic_id,
-         t.title AS recommended_topic
-       FROM recommendation_rules rr
-       JOIN topics t
-         ON t.topic_id = rr.recommended_topic_id
-       WHERE rr.error_category_id = $1
-         AND rr.is_active = TRUE
-       ORDER BY
-         rr.priority ASC,
-         rr.recommendation_rule_id ASC
-       LIMIT 1`,
-      [errorCategoryId]
-    );
-
-    if (recommendationResult.rowCount === 0) {
-      await client.query('ROLLBACK');
-
-      res.status(422).json({
-        status: 'error',
-        message: 'No active recommendation rule found',
+    case 'incorrect':
+      res.status(201).json({
+        status: 'ok',
+        attempt_id: outcome.attemptId,
+        assessment_status: 'incorrect',
+        is_correct: false,
+        error_category_id: outcome.errorCategoryId,
+        recommendation: outcome.recommendation,
       });
       return;
-    }
-
-    const selectedRecommendation =
-      recommendationResult.rows[0];
-
-    // ======================================
-    // Step 8: Save recommendation
-    // ======================================
-
-    const savedRecommendation = await client.query(
-      `INSERT INTO recommendations (
-         attempt_id,
-         recommendation_rule_id,
-         explanation,
-         learner_decision
-       )
-       VALUES ($1, $2, $3, $4)
-       RETURNING
-         recommendation_id,
-         learner_decision`,
-      [
-        attempt.attempt_id,
-        selectedRecommendation.recommendation_rule_id,
-        rule.expected_answer,
-        'pending',
-      ]
-    );
-
-    // ======================================
-    // Step 9: Commit transaction
-    // ======================================
-
-    await client.query('COMMIT');
-
-    // ======================================
-    // Step 10: Return recommendation
-    // ======================================
-
-    res.status(201).json({
-      status: 'ok',
-      attempt_id: attempt.attempt_id,
-      assessment_status: 'incorrect',
-      is_correct: false,
-      error_category_id: errorCategoryId,
-      recommendation: {
-        recommendation_id:
-          savedRecommendation.rows[0].recommendation_id,
-        recommendation_rule_id:
-          selectedRecommendation.recommendation_rule_id,
-        topic_id: selectedRecommendation.topic_id,
-        topic_title:
-          selectedRecommendation.recommended_topic,
-        explanation: rule.expected_answer,
-        learner_decision:
-          savedRecommendation.rows[0].learner_decision,
-      },
-    });
-  } catch {
-    await client.query('ROLLBACK').catch(() => {
-      discardClient = true;
-      console.error(JSON.stringify({ event: 'transaction_rollback_failed' }));
-    });
-
-    console.error(JSON.stringify({ event: 'failed_to_process_attempt' }));
-
-    res.status(500).json({
-      status: 'error',
-      message: 'Failed to process attempt',
-    });
-  } finally {
-    client.release(discardClient);
+    case 'uncertain':
+      res.status(422).json({
+        status: 'uncertain',
+        assessment_status: 'uncertain',
+        message: 'The submitted answer cannot be classified with sufficient confidence',
+        recommendation: null,
+      });
+      return;
+    case 'learner_missing':
+      res.status(404).json({ status: 'error', message: 'Learner not found' });
+      return;
+    case 'exercise_missing':
+      res.status(404).json({ status: 'error', message: 'Active exercise not found' });
+      return;
+    case 'assessment_rule_missing':
+      res.status(422).json({ status: 'error', message: 'No assessment rule for this exercise' });
+      return;
+    case 'error_category_missing':
+      res.status(422).json({ status: 'error', message: 'No error category configured for this rule' });
+      return;
+    case 'recommendation_rule_missing':
+      res.status(422).json({ status: 'error', message: 'No active recommendation rule found' });
+      return;
+    case 'connection_failed':
+      console.error(JSON.stringify({ event: 'database_connection_error' }));
+      res.status(500).json({ status: 'error', message: 'Database connection failed' });
+      return;
+    case 'processing_failed':
+      if (outcome.rollbackFailed) {
+        console.error(JSON.stringify({ event: 'transaction_rollback_failed' }));
+      }
+      console.error(JSON.stringify({ event: 'failed_to_process_attempt' }));
+      res.status(500).json({ status: 'error', message: 'Failed to process attempt' });
+      return;
   }
 });
 

@@ -421,6 +421,52 @@ test('Live Express responses and PostgreSQL persistence', async t => {
       }
     }
   });
+  await t.test('Attempt rules use the newest assessment and then active recommendation priority and ID', async () => {
+    const exerciseId = pythonBody.exercise_id;
+    const courseId = courses.get('PYTHON');
+    const { rows: [category] } = await db.query(
+      `INSERT INTO error_categories (course_id, error_code, description)
+       VALUES ($1, 'PRECEDENCE_FIXTURE', 'Synthetic rule precedence fixture')
+       RETURNING error_category_id`, [courseId],
+    );
+    const categoryId = category.error_category_id;
+    const { rows: [latest] } = await db.query(
+      `INSERT INTO exercise_answer_rules (exercise_id, rule_version, expected_answer, error_category_id)
+       SELECT $1, max(rule_version) + 2, 'Newest approved explanation', $2
+       FROM exercise_answer_rules WHERE exercise_id = $1
+       RETURNING answer_rule_id, expected_answer, rule_version`, [exerciseId, categoryId],
+    );
+    await db.query(
+      `INSERT INTO exercise_answer_rules (exercise_id, rule_version, expected_answer, error_category_id)
+       VALUES ($1, $2, 'Higher ID from an older version', NULL)`, [exerciseId, latest.rule_version - 1],
+    );
+    const { rows: topics } = await db.query(
+      `INSERT INTO topics (course_id, topic_code, title, position)
+       SELECT $1, 'PRECEDENCE_' || i, 'Precedence topic ' || i, i
+       FROM generate_series(3, 6) AS i ORDER BY i
+       RETURNING topic_id, title`, [courseId],
+    );
+    const ruleIds = [];
+    for (const [index, priority, active] of [[0, 3, true], [1, 2, true], [2, 2, true], [3, 1, false]]) {
+      const { rows: [rule] } = await db.query(
+        `INSERT INTO recommendation_rules (error_category_id, recommended_topic_id, priority, is_active)
+         VALUES ($1, $2, $3, $4) RETURNING recommendation_rule_id`,
+        [categoryId, topics[index].topic_id, priority, active],
+      );
+      ruleIds.push(rule.recommendation_rule_id);
+    }
+
+    const result = await request('POST', attemptPath, 201, { body: { ...pythonBody, learner_id: learnerId } });
+    assert.equal(result.error_category_id, categoryId);
+    assert.equal(result.recommendation.recommendation_rule_id, ruleIds[1]);
+    assert.equal(result.recommendation.topic_id, topics[1].topic_id);
+    assert.equal(result.recommendation.explanation, latest.expected_answer);
+    const { rows: [attempt] } = await db.query(
+      'SELECT answer_rule_id FROM attempts WHERE attempt_id = $1', [result.attempt_id],
+    );
+    assert.equal(attempt.answer_rule_id, latest.answer_rule_id);
+  });
+
 });
 
 test('Assessor authentication, ownership, CSRF, revocation and quotas', async t => {
