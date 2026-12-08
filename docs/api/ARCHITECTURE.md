@@ -40,7 +40,7 @@ flowchart LR
 | [Assessor access](../../server/access.ts) | Validates OIDC login and session ownership, enforces Origin checks and applies IP and assessor quotas. |
 | [Deterministic assessment](../../server/assessment.ts) | Applies Unicode NFC normalization, lowercasing and whitespace normalization. Python (exercise 1) uses exact normalized variants. Lithuanian Grammar (exercise 2) recognizes supported noun-form and case claims across clauses. Unmatched or conflicting claims yield uncertainty. |
 | [Diagnostic attempt service](../../server/attempt-service.ts) | Validates database references, coordinates classification and writes, and decides when to commit or roll back. Receives an injectable persistence interface. |
-| [PostgreSQL attempt adapter](../../server/attempt-postgres.ts) | Acquires a pooled connection, implements transaction operations and binds SQL parameters. |
+| [PostgreSQL attempt adapter](../../server/attempt-postgres.ts) | Acquires a pooled connection, implements transaction operations and uses Drizzle builders to bind PostgreSQL reads and writes to that client. |
 | Recommendation selection | For an incorrect answer, uses the error category from the highest-version answer rule for the exercise (highest rule ID breaks ties). Chooses the active recommendation rule with the lowest priority number, then lowest rule ID. The stored expected answer supplies the explanation. |
 | [PostgreSQL](../../database/migrations/001_initial_schema.sql) | Stores the catalog, learners, answer rules, submitted answers, persisted recommendations and decisions. Correct attempts commit alone. Incorrect attempts and their recommendations commit together. |
 
@@ -51,9 +51,15 @@ Learners decide whether to follow a recommendation. An accepted or rejected deci
 | React or direct client | Express route handlers | Local HTTP, JSON for writes and handler responses |
 | Express attempt handler | Diagnostic attempt service | Passes the authenticated learner ID, numeric exercise ID and raw answer |
 | Diagnostic attempt service | Classifier and attempt persistence interface | Uses the same transaction for all reads and writes |
-| Express route handlers | `pg` pool and PostgreSQL | Parameterized SQL over the configured database connection |
+| Express route handlers | `pg` pool and PostgreSQL | Drizzle catalog queries and parameterized raw SQL for health, assessor lookup and decision writes |
 | PostgreSQL attempt adapter | Answer rules, error categories, recommendation rules and topics | SQL queries within the same attempt transaction |
 | Express decision handler | Recommendations table | Owner-scoped conditional UPDATE, then an owner-scoped existence query if no row changed |
+
+## ORM and SQL boundaries
+
+The [Drizzle schema](../../server/schema.ts) maps the existing PostgreSQL tables. The [attempt adapter](../../server/attempt-postgres.ts) uses Drizzle query builders for learner and exercise checks, assessment rule lookup, attempt creation, recommendation lookup and recommendation creation. The [catalog adapter](../../server/catalog-postgres.ts) uses Drizzle for course existence and the three catalog reads. Both use the existing pool and convert PostgreSQL BIGINT values to decimal strings at the adapter boundary.
+
+Transaction control remains explicit on the same checked-out client so the attempt service retains its rollback and broken-client discard behavior. Decision updates, assessor lookups, and health use the existing raw SQL. SQL migrations, seeds, grants and repair scripts remain the database authority. See the [migration baseline](../../database/README.md) for owner-only initialization and adoption.
 
 ## Sequence diagrams
 

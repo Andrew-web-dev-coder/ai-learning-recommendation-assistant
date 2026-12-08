@@ -4,6 +4,20 @@
 
 The seven criteria below come from AND-11 and the audit brief. The linked diploma knowledge base redirected an anonymous request to GitHub sign-in, so its live wording and the precise coverage convention could not be independently checked. The statuses are engineering findings. The November MVP summary and current API documents describe the backend. The October prototype appendix and practice architecture describe an earlier browser-only system. [Repository guidance](../AGENTS.md) · [README](../README.md) · [API documentation](api/README.md) · [Diploma knowledge base](https://fictional-parakeet-5v5zgoe.pages.github.io/04-technical-requirements/)
 
+## Drizzle ORM and migration baseline follow-up
+
+Baseline is post-merge [main at af43a2f](https://github.com/Andrew-web-dev-coder/ai-learning-recommendation-assistant/commit/af43a2f0fb3aba4d6ba5005c80c04b21556a7db1). Implementation and acceptance are tracked in [AND-14](https://linear.app/andrei-yeudakimau/issue/AND-14/be-04-adopt-drizzle-orm-and-establish-the-postgresql-migration).
+
+| Rubric criterion | Status and current evidence |
+| --- | --- |
+| Database and ORM | PostgreSQL integration verified locally. Genuine ORM reads and writes serve attempts and their recommendations, and ORM reads serve the three catalog routes. The assessment evidence is scoped to these paths. Decision writes, assessor identity lookups and readiness still use parameterized raw SQL. |
+| Layering and SOLID | Improved. Catalog queries sit in a persistence adapter and attempt workflows use the existing injected interface. Remaining decision/access boundaries and stable exercise identifiers are tracked separately. |
+| Reproducible state management | The [versioned migration runner](../database/README.md) bootstraps a blank database or adopts a structurally matching legacy prefix. Production use and existing live data still need an authorized rehearsal and evidence. |
+| Business unit coverage | ORM schema, SQL runner and database adapters are infrastructure. The existing classifier, attempt service and decision outcomes remain under the same 70% per-file business-line gate. Live integration tests cover the persistence invariants. |
+| External production | Still blocked by separate owner release authorization and live acceptance evidence. Local and CI validation use disposable PostgreSQL and synthetic fixtures. |
+
+Local verification with disposable PostgreSQL 17.12 covered fresh schema and the SQL integrity/recommendation suites, legacy adoption at 001/002/003, rejection of drift and checksum mismatch, and 26 live/API contract tests including a BIGINT round-trip above JavaScript's safe integer limit. The contract command passed 34 cases including six migration cases and two startup regressions. Vitest passed 137 cases and the scoped coverage run passed 56 cases with 90/90 business lines covered.
+
 ## December 8 diagnostic attempt service follow-up
 
 This update compares the diagnostic attempt extraction with [audited main at a6d1a24](https://github.com/Andrew-web-dev-coder/ai-learning-recommendation-assistant/commit/a6d1a245f3cc2e24c2b90689f525012eff7aba72). The original December 4 evidence is retained below.

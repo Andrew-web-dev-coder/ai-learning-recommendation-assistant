@@ -2,6 +2,7 @@
 import express from 'express';
 import { configureAccess } from './access.ts';
 import type { ErrorRequestHandler } from 'express';
+import { courseExists, listActiveExercises, listCourses, listTopics } from './catalog-postgres.ts';
 import { pool } from './db.ts';
 import { submitDiagnosticAttempt } from './attempt-service.ts';
 import { postgresAttemptPersistence } from './attempt-postgres.ts';
@@ -32,18 +33,6 @@ function isValidId(value: string): boolean {
   );
 }
 
-// Check whether a course exists
-async function courseExists(courseId: string): Promise<boolean> {
-  const result = await pool.query(
-    `SELECT 1
-     FROM courses
-     WHERE course_id = $1`,
-    [courseId]
-  );
-
-  return result.rowCount !== null && result.rowCount > 0;
-}
-
 // ==========================================
 // GET /api/health
 // Check backend and database connection
@@ -66,18 +55,11 @@ app.get('/api/health', async (_req, res) => {
 
 app.get('/api/courses', async (_req, res) => {
   try {
-    const result = await pool.query(
-      `SELECT
-         course_id,
-         course_code,
-         title
-       FROM courses
-       ORDER BY title`
-    );
+    const courses = await listCourses();
 
     res.json({
       status: 'ok',
-      courses: result.rows,
+      courses,
     });
   } catch {
     console.error(JSON.stringify({ event: 'failed_to_fetch_courses' }));
@@ -114,21 +96,12 @@ app.get('/api/courses/:courseId/topics', async (req, res) => {
       return;
     }
 
-    const result = await pool.query(
-      `SELECT
-         topic_id,
-         title,
-         position
-       FROM topics
-       WHERE course_id = $1
-       ORDER BY position, topic_id`,
-      [courseId]
-    );
+    const topics = await listTopics(courseId);
 
     res.json({
       status: 'ok',
       course_id: courseId,
-      topics: result.rows,
+      topics,
     });
   } catch {
     console.error(JSON.stringify({ event: 'failed_to_fetch_topics' }));
@@ -165,28 +138,12 @@ app.get('/api/courses/:courseId/exercises', async (req, res) => {
       return;
     }
 
-    const result = await pool.query(
-      `SELECT
-         e.exercise_id,
-         e.topic_id,
-         e.prompt,
-         e.exercise_type,
-         e.is_active
-       FROM exercises e
-       JOIN topics t
-         ON t.topic_id = e.topic_id
-       WHERE t.course_id = $1
-         AND e.is_active = TRUE
-       ORDER BY
-         t.position,
-         e.exercise_id`,
-      [courseId]
-    );
+    const exercises = await listActiveExercises(courseId);
 
     res.json({
       status: 'ok',
       course_id: courseId,
-      exercises: result.rows,
+      exercises,
     });
   } catch {
     console.error(JSON.stringify({ event: 'failed_to_fetch_exercises' }));

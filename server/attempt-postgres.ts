@@ -1,9 +1,14 @@
+import { and, asc, desc, eq } from 'drizzle-orm';
+import { drizzle } from 'drizzle-orm/node-postgres';
 import { pool } from './db.ts';
-import type { AssessmentRule, AttemptPersistence, RecommendationRule } from './attempt-service.ts';
+import type { AttemptPersistence } from './attempt-service.ts';
+import { attempts, exerciseAnswerRules, exercises, learners, recommendationRules, recommendations, topics } from './schema.ts';
 
 export const postgresAttemptPersistence: AttemptPersistence = {
   async connect() {
+    // All ORM queries and transaction commands use this same checked-out client.
     const client = await pool.connect();
+    const db = drizzle(client);
     return {
       async begin() { await client.query('BEGIN'); },
       async commit() { await client.query('COMMIT'); },
@@ -11,68 +16,71 @@ export const postgresAttemptPersistence: AttemptPersistence = {
       release(discard) { client.release(discard); },
 
       async learnerExists(learnerId) {
-        const { rowCount } = await client.query(
-          'SELECT learner_id FROM learners WHERE learner_id = $1',
-          [learnerId],
-        );
-        return rowCount !== 0;
+        const rows = await db.select({ id: learners.learnerId }).from(learners)
+          .where(eq(learners.learnerId, BigInt(learnerId)));
+        return rows.length !== 0;
       },
 
       async activeExerciseExists(exerciseId) {
-        const { rowCount } = await client.query(
-          'SELECT exercise_id FROM exercises WHERE exercise_id = $1 AND is_active = TRUE',
-          [exerciseId],
-        );
-        return rowCount !== 0;
+        const rows = await db.select({ id: exercises.exerciseId }).from(exercises)
+          .where(and(eq(exercises.exerciseId, BigInt(exerciseId)), eq(exercises.isActive, true)));
+        return rows.length !== 0;
       },
 
       async findLatestAssessmentRule(exerciseId) {
-        const { rows } = await client.query<AssessmentRule>(
-          `SELECT answer_rule_id, expected_answer, error_category_id
-           FROM exercise_answer_rules
-           WHERE exercise_id = $1
-           ORDER BY rule_version DESC, answer_rule_id DESC
-           LIMIT 1`,
-          [exerciseId],
-        );
-        return rows[0];
+        const [rule] = await db.select({
+          id: exerciseAnswerRules.answerRuleId,
+          explanation: exerciseAnswerRules.expectedAnswer,
+          category: exerciseAnswerRules.errorCategoryId,
+        }).from(exerciseAnswerRules)
+          .where(eq(exerciseAnswerRules.exerciseId, BigInt(exerciseId)))
+          .orderBy(desc(exerciseAnswerRules.ruleVersion), desc(exerciseAnswerRules.answerRuleId)).limit(1);
+        return rule && {
+          answer_rule_id: String(rule.id),
+          expected_answer: rule.explanation,
+          error_category_id: rule.category === null ? null : String(rule.category),
+        };
       },
 
       async insertAttempt(input, ruleId, isCorrect, errorCategoryId) {
-        const { rows } = await client.query<{ attempt_id: string }>(
-          `INSERT INTO attempts (
-             learner_id, exercise_id, answer_rule_id, submitted_answer, is_correct, error_category_id
-           )
-           VALUES ($1, $2, $3, $4, $5, $6)
-           RETURNING attempt_id`,
-          [input.learnerId, input.exerciseId, ruleId, input.submittedAnswer, isCorrect, errorCategoryId],
-        );
-        return rows[0].attempt_id;
+        const [attempt] = await db.insert(attempts).values({
+          learnerId: BigInt(input.learnerId),
+          exerciseId: BigInt(input.exerciseId),
+          answerRuleId: BigInt(ruleId),
+          submittedAnswer: input.submittedAnswer,
+          isCorrect,
+          errorCategoryId: errorCategoryId === null ? null : BigInt(errorCategoryId),
+        }).returning({ id: attempts.attemptId });
+        return String(attempt.id);
       },
 
       async findPreferredRecommendation(errorCategoryId) {
-        const { rows } = await client.query<RecommendationRule>(
-          `SELECT rr.recommendation_rule_id, t.topic_id, t.title AS recommended_topic
-           FROM recommendation_rules rr
-           JOIN topics t ON t.topic_id = rr.recommended_topic_id
-           WHERE rr.error_category_id = $1 AND rr.is_active = TRUE
-           ORDER BY rr.priority ASC, rr.recommendation_rule_id ASC
-           LIMIT 1`,
-          [errorCategoryId],
-        );
-        return rows[0];
+        const [rule] = await db.select({
+          id: recommendationRules.recommendationRuleId,
+          topicId: topics.topicId,
+          title: topics.title,
+        }).from(recommendationRules)
+          .innerJoin(topics, eq(topics.topicId, recommendationRules.recommendedTopicId))
+          .where(and(
+            eq(recommendationRules.errorCategoryId, BigInt(errorCategoryId)), eq(recommendationRules.isActive, true),
+          ))
+          .orderBy(asc(recommendationRules.priority), asc(recommendationRules.recommendationRuleId)).limit(1);
+        return rule && {
+          recommendation_rule_id: String(rule.id),
+          topic_id: String(rule.topicId),
+          recommended_topic: rule.title,
+        };
       },
 
       async insertRecommendation(attemptId, ruleId, explanation) {
-        const { rows } = await client.query<{ recommendation_id: string; learner_decision: 'pending' }>(
-          `INSERT INTO recommendations (
-             attempt_id, recommendation_rule_id, explanation, learner_decision
-           )
-           VALUES ($1, $2, $3, $4)
-           RETURNING recommendation_id, learner_decision`,
-          [attemptId, ruleId, explanation, 'pending'],
-        );
-        return rows[0];
+        const [saved] = await db.insert(recommendations).values({
+          attemptId: BigInt(attemptId),
+          recommendationRuleId: BigInt(ruleId),
+          explanation,
+          learnerDecision: 'pending',
+        }).returning({ id: recommendations.recommendationId, decision: recommendations.learnerDecision });
+        if (saved.decision !== 'pending') throw new Error('New recommendation must be pending');
+        return { recommendation_id: String(saved.id), learner_decision: saved.decision };
       },
     };
   },
