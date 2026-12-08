@@ -47,6 +47,103 @@ test('Published response examples match their OpenAPI response schemas', () => {
   }
 });
 
+test('Structured request events correlate responses and exclude sensitive data', async t => {
+  const lines = [];
+  const { db, origin } = await startContractEnvironment(t, { onBackendLine: line => lines.push(line) });
+  const session = await signIn(origin);
+  assert.equal(session.status, 303);
+  const marker = {
+    password: 'fixture-password-123',
+    token: 'fixture-token-456',
+    cookie: 'fixture-cookie-789',
+    email: 'fixture-person@example.invalid',
+    answer: 'fixture-private-learner-answer',
+    database: 'postgresql://fixture-user:fixture-db-password@localhost/fixture',
+  };
+  const expected = new Map();
+
+  async function check(path, { status, severity, event, route, body, request }) {
+    const response = await fetch(origin + path, { ...request, signal: AbortSignal.timeout(5000) });
+    assert.equal(response.status, status);
+    assert.deepEqual(await response.json(), body);
+    const id = response.headers.get('x-request-id');
+    assert.match(id ?? '', /^[\da-f]{8}-[\da-f]{4}-4[\da-f]{3}-[89ab][\da-f]{3}-[\da-f]{12}$/);
+    assert(!expected.has(id), 'each response must get a fresh request ID');
+    expected.set(id, { severity, event, route, status });
+  }
+
+  await check('/api/health?email=' + marker.email, {
+    status: 200, severity: 'info', event: 'request_completed', route: '/api/health', body: { status: 'ok' },
+    request: { headers: { 'X-Request-ID': marker.email, Authorization: 'Bearer ' + marker.token } },
+  });
+  await check('/api/courses', {
+    status: 401, severity: 'warn', event: 'sign_in_required', route: '/api/courses',
+    body: { status: 'error', message: 'Sign-in required' },
+    request: { headers: { Cookie: 'assessor.dev=' + marker.cookie } },
+  });
+  await check('/api/courses/' + marker.email + '/topics', {
+    status: 400, severity: 'warn', event: 'invalid_course', route: '/api/courses/:courseId/topics',
+    body: { status: 'error', message: 'Invalid course ID' },
+    request: { headers: { Cookie: session.cookie } },
+  });
+  await check('/api/attempts', {
+    status: 400, severity: 'warn', event: 'malformed_request', route: '/api/attempts',
+    body: { status: 'error', message: 'Malformed request' },
+    request: {
+      method: 'POST',
+      headers: { Cookie: session.cookie, Origin: origin, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ password: marker.password, submitted_answer: marker.answer }).slice(0, -1),
+    },
+  });
+  // Force a real unexpected database exception in the access middleware.
+  await db.query("ALTER TABLE assessor_identities RENAME TO contract_hidden_identities");
+  try {
+    await check('/api/courses', {
+      status: 500, severity: 'error', event: 'request_failed', route: '/api/courses',
+      body: { status: 'error', message: 'Request failed' },
+      request: { headers: { Cookie: session.cookie } },
+    });
+  } finally {
+    await db.query("ALTER TABLE contract_hidden_identities RENAME TO assessor_identities");
+  }
+  // Include the actual submitted answer in the database diagnostic.
+  await db.query(`CREATE FUNCTION contract_reject_answer() RETURNS trigger LANGUAGE plpgsql AS $$
+    BEGIN RAISE EXCEPTION 'fixture database diagnostic' USING DETAIL = NEW.submitted_answer; END
+  $$`);
+  await db.query(`CREATE TRIGGER contract_reject_answer BEFORE INSERT ON attempts
+    FOR EACH ROW EXECUTE FUNCTION contract_reject_answer()`);
+  await check('/api/attempts', {
+    status: 500, severity: 'error', event: 'failed_to_process_attempt', route: '/api/attempts',
+    body: { status: 'error', message: 'Failed to process attempt' },
+    request: {
+      method: 'POST',
+      headers: { Cookie: session.cookie, Origin: origin, 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        ...attemptExamples.pythonMisconception.value,
+        password: marker.database,
+      }),
+    },
+  });
+
+  function correlatedEvents() {
+    return lines.filter(line => line.startsWith('{')).map(line => JSON.parse(line))
+      .filter(entry => expected.has(entry.request_id));
+  }
+  // Response delivery and the child process's stdout/stderr are independent.
+  for (let tries = 0; correlatedEvents().length < expected.size && tries < 100; tries++) await delay(20);
+  const events = correlatedEvents();
+  assert.equal(events.length, expected.size);
+  assert.equal(new Set(events.map(entry => entry.request_id)).size, expected.size);
+  for (const { request_id, duration_ms, ...fields } of events) {
+    assert.deepEqual(fields, expected.get(request_id));
+    assert(Number.isInteger(duration_ms) && duration_ms >= 0);
+  }
+  for (const value of [...Object.values(marker), session.cookie, 'assessor_identities', 'fixture database diagnostic',
+    attemptExamples.pythonMisconception.value.submitted_answer]) {
+    assert(!lines.join('\n').includes(value), 'sensitive fixture data appeared in backend output');
+  }
+});
+
 test('Live Express responses and PostgreSQL persistence', async t => {
   const { db, origin } = await startContractEnvironment(t, { writeLimit: 100 });
   const session = await signIn(origin);

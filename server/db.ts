@@ -1,6 +1,7 @@
 
 import 'dotenv/config';
 import { Pool } from 'pg';
+import { logServiceEvent } from './request-events.ts';
 
 export const pool = new Pool({
   host: process.env.DB_HOST ?? 'localhost',
@@ -15,4 +16,4 @@ export const pool = new Pool({
   ssl: process.env.DB_TLS === 'require' ? { rejectUnauthorized: true } : undefined,
   database: process.env.DB_NAME,
 });
-pool.on('error', () => console.error(JSON.stringify({ event: 'idle_database_client_error' })));
+pool.on('error', () => logServiceEvent('idle_database_client_error'));

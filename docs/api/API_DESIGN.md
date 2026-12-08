@@ -44,7 +44,17 @@ The [OpenAPI reference](openapi.json) has the complete endpoint/status/message e
 | Infrastructure or database | 500 or 503 JSON error | Public readiness returns 503 `Service unavailable`. Attempt connect can return 500 `Database connection failed`. Catalog reads: `Failed to fetch courses`, `Failed to fetch topics`, `Failed to fetch exercises`. Attempt processing: `Failed to process attempt`. Decision: `Failed to save learner decision`. | Check health, service configuration and logs. Retry transient reads with a bounded policy. Preserve ambiguous write state until reconciled. |
 | Parser or router | 400, 413 or 415 JSON error | Malformed JSON or path encoding (400), body exceeds 64 KiB (413), unsupported charset or request encoding (415). | Fix JSON, media parameters, body size or path encoding before retrying. |
 
-An uncertain answer means the classifier lacked a matching variant. Missing configuration means server data failed to support a classification or recommendation. The shared 422 status is insufficient to distinguish them. Use the `status` discriminator instead of matching messages. Stable machine-readable error codes and correlation IDs are future improvements.
+An uncertain answer means the classifier lacked a matching variant. Missing configuration means server data failed to support a classification or recommendation. The shared 422 status is insufficient to distinguish them. Use the `status` discriminator instead of matching messages. The response body has no separate machine-readable error code. Use the response correlation header when reporting a failure.
+
+## Request correlation and backend events
+
+Express sets `X-Request-ID` to a new server-generated UUID on each response, including authentication, rate-limit and parser rejections. An incoming `X-Request-ID` has no effect. Report the response ID to help an operator find the corresponding backend event.
+
+The backend writes one JSON event per request handled by Express, when the response closes. Its fields are `severity` (`info`, `warn` or `error`), `event` (a fixed event name), `request_id`, `route` (a registered API template, a shared frontend label or `null`), `status` (the HTTP status or `null` if no headers were sent) and `duration_ms` (elapsed milliseconds measured on a monotonic clock). Successes and redirects use `request_completed`. Client rejections use warning-level events, such as `sign_in_required` and `malformed_request`. Server failures use error-level events, such as `health_unavailable` and `request_failed`. A premature close without a mapped failure uses `request_aborted`. Idle pool and rate-limiter diagnostics have fixed service event names and no request fields.
+
+Events use an explicit field allowlist. Raw paths, path parameter values, query strings, headers, cookies, client IPs, user identifiers, request and response bodies, and exception details are excluded. This keeps passwords, tokens, database credentials, personal information and submitted learner answers out of request events. Infrastructure or ingress logs have their own configuration and are outside this event stream.
+
+The shared mapper preserves the published JSON bodies and status codes, including the 422 uncertainty shape and endpoint-specific database errors. Framework failures retain the existing mappings for 400, 404, 413 and 415. An otherwise unhandled request failure returns 500 with `{"status":"error","message":"Request failed"}`. Once headers have been sent, the server closes the interrupted response. See the [contract verification](TESTING.md#scenario-coverage) for executable evidence.
 
 ## Idempotency and retry safety
 

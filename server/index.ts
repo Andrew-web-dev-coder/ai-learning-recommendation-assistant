@@ -1,7 +1,8 @@
 
 import express from 'express';
 import { configureAccess } from './access.ts';
-import type { ErrorRequestHandler } from 'express';
+import { handleHttpError, sendHttpError } from './http-errors.ts';
+import { observeRequest, routes } from './request-events.ts';
 import { courseExists, listActiveExercises, listCourses, listTopics } from './catalog-postgres.ts';
 import { pool } from './db.ts';
 import { submitDiagnosticAttempt } from './attempt-service.ts';
@@ -17,6 +18,7 @@ const PORT = Number(process.env.PORT ?? 3001);
 // ==========================================
 
 app.disable('x-powered-by');
+app.use(observeRequest);
 const host = configureHosting(app);
 await configureAccess(app);
 app.use(express.json({ limit: '64kb', inflate: false }));
@@ -38,13 +40,12 @@ function isValidId(value: string): boolean {
 // Check backend and database connection
 // ==========================================
 
-app.get('/api/health', async (_req, res) => {
+app.get(routes.health, async (_req, res) => {
   try {
     await pool.query('SELECT 1');
     res.json({ status: 'ok' });
   } catch {
-    console.error(JSON.stringify({ event: 'health_unavailable' }));
-    res.status(503).json({ status: 'error', message: 'Service unavailable' });
+    sendHttpError(res, 'health_unavailable');
   }
 });
 
@@ -53,7 +54,7 @@ app.get('/api/health', async (_req, res) => {
 // Get all available courses
 // ==========================================
 
-app.get('/api/courses', async (_req, res) => {
+app.get(routes.courses, async (_req, res) => {
   try {
     const courses = await listCourses();
 
@@ -62,12 +63,7 @@ app.get('/api/courses', async (_req, res) => {
       courses,
     });
   } catch {
-    console.error(JSON.stringify({ event: 'failed_to_fetch_courses' }));
-
-    res.status(500).json({
-      status: 'error',
-      message: 'Failed to fetch courses',
-    });
+    sendHttpError(res, 'failed_to_fetch_courses');
   }
 });
 
@@ -76,23 +72,17 @@ app.get('/api/courses', async (_req, res) => {
 // Get topics belonging to a course
 // ==========================================
 
-app.get('/api/courses/:courseId/topics', async (req, res) => {
+app.get(routes.topics, async (req, res) => {
   try {
     const { courseId } = req.params;
 
     if (!isValidId(courseId)) {
-      res.status(400).json({
-        status: 'error',
-        message: 'Invalid course ID',
-      });
+      sendHttpError(res, 'invalid_course');
       return;
     }
 
     if (!(await courseExists(courseId))) {
-      res.status(404).json({
-        status: 'error',
-        message: 'Course not found',
-      });
+      sendHttpError(res, 'course_missing');
       return;
     }
 
@@ -104,12 +94,7 @@ app.get('/api/courses/:courseId/topics', async (req, res) => {
       topics,
     });
   } catch {
-    console.error(JSON.stringify({ event: 'failed_to_fetch_topics' }));
-
-    res.status(500).json({
-      status: 'error',
-      message: 'Failed to fetch topics',
-    });
+    sendHttpError(res, 'failed_to_fetch_topics');
   }
 });
 
@@ -118,23 +103,17 @@ app.get('/api/courses/:courseId/topics', async (req, res) => {
 // Get active exercises belonging to a course
 // ==========================================
 
-app.get('/api/courses/:courseId/exercises', async (req, res) => {
+app.get(routes.exercises, async (req, res) => {
   try {
     const { courseId } = req.params;
 
     if (!isValidId(courseId)) {
-      res.status(400).json({
-        status: 'error',
-        message: 'Invalid course ID',
-      });
+      sendHttpError(res, 'invalid_course');
       return;
     }
 
     if (!(await courseExists(courseId))) {
-      res.status(404).json({
-        status: 'error',
-        message: 'Course not found',
-      });
+      sendHttpError(res, 'course_missing');
       return;
     }
 
@@ -146,12 +125,7 @@ app.get('/api/courses/:courseId/exercises', async (req, res) => {
       exercises,
     });
   } catch {
-    console.error(JSON.stringify({ event: 'failed_to_fetch_exercises' }));
-
-    res.status(500).json({
-      status: 'error',
-      message: 'Failed to fetch exercises',
-    });
+    sendHttpError(res, 'failed_to_fetch_exercises');
   }
 });
 
@@ -160,7 +134,7 @@ app.get('/api/courses/:courseId/exercises', async (req, res) => {
 // Assess learner answer and recommend topic
 // ==========================================
 
-app.post('/api/attempts', async (req, res) => {
+app.post(routes.attempts, async (req, res) => {
   const { learner_id: claimedLearner, exercise_id, submitted_answer } = req.body ?? {};
 
   // Validate incoming request
@@ -172,17 +146,13 @@ app.post('/api/attempts', async (req, res) => {
     submitted_answer.trim().length === 0 ||
     submitted_answer.length > 5000
   ) {
-    res.status(400).json({
-      status: 'error',
-      message:
-        'Invalid learner_id, exercise_id or submitted_answer',
-    });
+    sendHttpError(res, 'invalid_attempt');
     return;
   }
 
   const learner_id: string = res.locals.learnerId;
   if (claimedLearner !== undefined && String(claimedLearner) !== learner_id) {
-    res.status(403).json({ status: 'error', message: 'Learner does not match signed-in assessor' });
+    sendHttpError(res, 'learner_mismatch');
     return;
   }
 
@@ -213,83 +183,52 @@ app.post('/api/attempts', async (req, res) => {
       });
       return;
     case 'uncertain':
-      res.status(422).json({
-        status: 'uncertain',
-        assessment_status: 'uncertain',
-        message: 'The submitted answer cannot be classified with sufficient confidence',
-        recommendation: null,
-      });
-      return;
     case 'learner_missing':
-      res.status(404).json({ status: 'error', message: 'Learner not found' });
-      return;
     case 'exercise_missing':
-      res.status(404).json({ status: 'error', message: 'Active exercise not found' });
-      return;
     case 'assessment_rule_missing':
-      res.status(422).json({ status: 'error', message: 'No assessment rule for this exercise' });
-      return;
     case 'error_category_missing':
-      res.status(422).json({ status: 'error', message: 'No error category configured for this rule' });
-      return;
     case 'recommendation_rule_missing':
-      res.status(422).json({ status: 'error', message: 'No active recommendation rule found' });
+      sendHttpError(res, outcome.kind);
       return;
     case 'connection_failed':
-      console.error(JSON.stringify({ event: 'database_connection_error' }));
-      res.status(500).json({ status: 'error', message: 'Database connection failed' });
+      sendHttpError(res, 'database_connection_error');
       return;
     case 'processing_failed':
-      if (outcome.rollbackFailed) {
-        console.error(JSON.stringify({ event: 'transaction_rollback_failed' }));
-      }
-      console.error(JSON.stringify({ event: 'failed_to_process_attempt' }));
-      res.status(500).json({ status: 'error', message: 'Failed to process attempt' });
+      sendHttpError(res, outcome.rollbackFailed ? 'transaction_rollback_failed' : 'failed_to_process_attempt');
       return;
   }
 });
 
 // ==========================================
-// Start backend server
+// PATCH /api/recommendations/:recommendationId/decision
+// Save an assessor decision
 // ==========================================
 
 
-app.patch('/api/recommendations/:recommendationId/decision', async (req, res) => {
+app.patch(routes.decision, async (req, res) => {
   const { recommendationId } = req.params
   const { decision } = req.body ?? {}
 
   // Validate PostgreSQL BIGINT identifier
   if (!isValidId(recommendationId)) {
-    res.status(400).json({
-      status: 'error',
-      message: 'Invalid recommendation ID',
-    })
+    sendHttpError(res, 'invalid_recommendation');
     return
   }
 
   // Only two decisions are allowed
   if (decision !== 'accepted' && decision !== 'rejected') {
-    res.status(400).json({
-      status: 'error',
-      message: 'Decision must be accepted or rejected',
-    })
+    sendHttpError(res, 'invalid_decision');
     return
   }
 
   try {
     const result = await saveDecision(res.locals.learnerId, recommendationId, decision);
     if (result.status === 'missing') {
-      res.status(404).json({
-        status: 'error',
-        message: 'Recommendation not found',
-      });
+      sendHttpError(res, 'recommendation_missing');
       return;
     }
     if (result.status === 'decided') {
-      res.status(409).json({
-        status: 'error',
-        message: 'Recommendation has already been decided',
-      })
+      sendHttpError(res, 'decision_conflict');
       return
     }
 
@@ -299,26 +238,12 @@ app.patch('/api/recommendations/:recommendationId/decision', async (req, res) =>
       recommendation: result.recommendation,
     })
   } catch {
-    console.error(JSON.stringify({ event: 'failed_to_save_learner_decision' }))
-
-    res.status(500).json({
-      status: 'error',
-      message: 'Failed to save learner decision',
-    })
+    sendHttpError(res, 'failed_to_save_learner_decision');
   }
 })
 
-const handleError: ErrorRequestHandler = (error, _req, res, next) => {
-  if (res.headersSent) return next(error);
-  const messages: Record<number, string> = {
-    400: 'Malformed request', 404: 'Route not found', 413: 'Request body too large', 415: 'Unsupported request encoding',
-  };
-  const status = Object.hasOwn(messages, error.status) ? error.status : 500;
-  if (status === 500) console.error(JSON.stringify({ event: 'request_failed' }));
-  res.status(status).json({ status: 'error', message: messages[status] ?? 'Request failed' });
-};
 mountFrontend(app);
-app.use(handleError);
+app.use(handleHttpError);
 app.listen(PORT, host, (error?: NodeJS.ErrnoException) => {
   if (error) {
     console.error(JSON.stringify({ event: 'backend_bind_failed', code: error.code, host, port: PORT }));

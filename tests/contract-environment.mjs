@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { execFileSync, spawn } from 'node:child_process';
 import { randomBytes, randomUUID } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
+import { createInterface } from 'node:readline';
 import { setTimeout as delay } from 'node:timers/promises';
 import pg from 'pg';
 import { migrate } from '../database/migrate.mjs';
@@ -26,7 +27,7 @@ export function contractDatabaseConfig() {
   };
 }
 
-export async function startContractEnvironment(context, { serveFrontend, writeLimit = 30, idTokenLifetime } = {}) {
+export async function startContractEnvironment(context, { serveFrontend, writeLimit = 30, idTokenLifetime, onBackendLine } = {}) {
   const config = contractDatabaseConfig();
   const admin = new pg.Client({ ...config, database: 'postgres' });
   const database = 'contract_' + randomUUID().replaceAll('-', '');
@@ -146,6 +147,7 @@ export async function startContractEnvironment(context, { serveFrontend, writeLi
   server.on('error', error => { spawnError = error.code ?? error.name; });
   for (const stream of [server.stdout, server.stderr]) {
     stream.on('data', chunk => { serverLog = (serverLog + chunk).slice(-8000); });
+    if (onBackendLine) createInterface({ input: stream }).on('line', onBackendLine);
   }
 
   const deadline = Date.now() + 15000;

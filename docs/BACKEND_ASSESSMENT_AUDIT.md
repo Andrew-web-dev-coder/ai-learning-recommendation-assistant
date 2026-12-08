@@ -4,6 +4,19 @@
 
 The seven criteria below come from AND-11 and the audit brief. The linked diploma knowledge base redirected an anonymous request to GitHub sign-in, so its live wording and the precise coverage convention could not be independently checked. The statuses are engineering findings. The November MVP summary and current API documents describe the backend. The October prototype appendix and practice architecture describe an earlier browser-only system. [Repository guidance](../AGENTS.md) · [README](../README.md) · [API documentation](api/README.md) · [Diploma knowledge base](https://fictional-parakeet-5v5zgoe.pages.github.io/04-technical-requirements/)
 
+## Centralized error mapping and request events follow-up
+
+[AND-15 / BE-06](https://linear.app/andrei-yeudakimau/issue/AND-15/be-06-centralize-backend-error-mapping-and-structured-events) starts from [main at 5cf07c6 after PR #32](https://github.com/Andrew-web-dev-coder/ai-learning-recommendation-assistant/commit/5cf07c6b5d3b9c7fc3178d9316c4995b8961aaf0). The audit entries below this follow-up describe earlier revisions.
+
+| Acceptance criterion | Implementation and evidence |
+| --- | --- |
+| Stable status and body | The [HTTP mapper](../server/http-errors.ts) owns JSON errors and the Express fallback. It preserves parser and router faults, explicit endpoint failures, and the 422 uncertainty payload. The [OpenAPI document](api/openapi.json) was validated without contract edits. |
+| Structured events and correlation | The [request observer](../server/request-events.ts) emits one allowlisted event on close with severity, event name, server-generated request ID, route template, status and elapsed time. The same ID appears in the response header. The [live assertions](../tests/api.contract.mjs) cover 200, 400, 401 and 500 events, plus per-request ID uniqueness and safe route values. |
+| Sensitive data exclusion | The observer serializes six specific fields. The live test supplies private request data and forces a PostgreSQL exception carrying an answer in its diagnostic detail. It checks both output streams. Rate-limit diagnostics and idle database errors use fixed service event names. |
+| Access and persistence | The live suites exercise sign-in, authorization, origin checks, both quotas, PostgreSQL rollback, concurrent decisions and the Drizzle BIGINT round-trip. The coverage scope and 70% per-file business-line gate are unchanged. |
+
+Local checks ran with Node 24 and disposable PostgreSQL 17.12. The unit suite passed 137 tests. The scoped coverage run passed 56 tests with 90/90 lines covered. The HTTP contract command passed 35 cases, including startup and migration checks. See the [API testing guide](api/TESTING.md) for reproduction. Managed log collection and production ingress verification remain separate work under AND-22 and the authorized release process.
+
 ## Drizzle ORM and migration baseline follow-up
 
 Baseline is post-merge [main at af43a2f](https://github.com/Andrew-web-dev-coder/ai-learning-recommendation-assistant/commit/af43a2f0fb3aba4d6ba5005c80c04b21556a7db1). Implementation and acceptance are tracked in [AND-14](https://linear.app/andrei-yeudakimau/issue/AND-14/be-04-adopt-drizzle-orm-and-establish-the-postgresql-migration).
