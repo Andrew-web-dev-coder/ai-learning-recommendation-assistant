@@ -362,6 +362,11 @@ const handleError: ErrorRequestHandler = (error, _req, res, next) => {
 };
 mountFrontend(app);
 app.use(handleError);
-app.listen(PORT, host, () => {
+app.listen(PORT, host, (error?: NodeJS.ErrnoException) => {
+  if (error) {
+    console.error(JSON.stringify({ event: 'backend_bind_failed', code: error.code, host, port: PORT }));
+    process.exitCode = 1;
+    return;
+  }
   console.log(`Backend running at http://localhost:${PORT}`);
 });

@@ -6,13 +6,19 @@ import { once } from 'node:events';
 import { pathToFileURL } from 'node:url';
 import { Provider } from 'oidc-provider';
 
-export async function availablePort() {
+export async function reservePort() {
   const listener = createServer().listen(0, '127.0.0.1');
   await once(listener, 'listening');
-  const { port } = listener.address();
-  listener.close();
-  await once(listener, 'close');
-  return port;
+  return {
+    port: listener.address().port,
+    release: () => new Promise(resolve => listener.close(resolve)),
+  };
+}
+
+export async function availablePort() {
+  const reservation = await reservePort();
+  await reservation.release();
+  return reservation.port;
 }
 
 export async function startLocalOidc({ port, appOrigin, clientId, clientSecret, idTokenLifetime }) {

@@ -12,7 +12,7 @@
     "preview": "vite preview",
     "test": "vitest run",
     "server:dev": "tsx watch server/index.ts",
-    "test:contract": "node --test tests/api.contract.mjs",
+    "test:contract": "node --test tests/startup.check.mjs tests/api.contract.mjs",
     "test:e2e": "npm run build && playwright test",
     "format": "prettier --write src/app src/pages src/shared src/index.css src/main.tsx 'src/features/learning/!(*.test).tsx' index.html tests/e2e/frontend-quality.e2e.mjs .prettierrc.json",
     "format:check": "prettier --check src/app src/pages src/shared src/index.css src/main.tsx 'src/features/learning/!(*.test).tsx' index.html tests/e2e/frontend-quality.e2e.mjs .prettierrc.json",
