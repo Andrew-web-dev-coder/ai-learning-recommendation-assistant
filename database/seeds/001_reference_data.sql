@@ -82,6 +82,7 @@ SELECT topic_id,
        'code', 'python-type-mismatch'
 FROM topics JOIN courses USING (course_id)
 WHERE course_code = 'PYTHON' AND topic_code = 'DATA_TYPES'
+  AND NOT EXISTS (SELECT 1 FROM exercises WHERE exercise_code = 'python-type-mismatch')
 ON CONFLICT (exercise_code) DO NOTHING;
 
 INSERT INTO exercises (topic_id, prompt, exercise_type, exercise_code)
@@ -90,6 +91,7 @@ SELECT topic_id,
        'text', 'lithuanian-accusative-case'
 FROM topics JOIN courses USING (course_id)
 WHERE course_code = 'LITHUANIAN' AND topic_code = 'NOUN_CASES'
+  AND NOT EXISTS (SELECT 1 FROM exercises WHERE exercise_code = 'lithuanian-accusative-case')
 ON CONFLICT (exercise_code) DO NOTHING;
 
 -- 6. Error categories

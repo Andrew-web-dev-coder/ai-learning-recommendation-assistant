@@ -137,7 +137,11 @@ test('recorded 003 upgrade, repeated seeding and application adapters preserve s
     WHERE exercise_id = 9002;
     INSERT INTO exercises (topic_id, prompt, exercise_type, is_active)
     SELECT topic_id, 'Inactive fixture', 'code', false FROM exercises WHERE exercise_id = 9001;`);
+  await db.query("UPDATE exercises SET prompt = 'Updated fixture prompt' WHERE exercise_id = 9001");
+  await db.query(`UPDATE recommendations SET learner_decision = 'accepted'
+    WHERE recommendation_id = (SELECT min(recommendation_id) FROM recommendations)`);
   const previousHistory = await learnerHistory(db);
+  const exerciseSequence = (await db.query('SELECT last_value, is_called FROM exercises_exercise_id_seq')).rows;
   assert.deepEqual(await migrate(db), { adopted: 0, applied: 1 });
   assert.deepEqual(await migrate(db), { adopted: 0, applied: 0 });
 
@@ -147,7 +151,8 @@ test('recorded 003 upgrade, repeated seeding and application adapters preserve s
     { exercise_id: '9003', exercise_code: null },
   ];
   assert.deepEqual(await exerciseCodes(db), expectedCodes);
-  await db.query("UPDATE exercises SET prompt = 'Updated fixture prompt' WHERE exercise_id = 9001");
+  assert.deepEqual(await learnerHistory(db), previousHistory);
+  assert.deepEqual((await db.query('SELECT last_value, is_called FROM exercises_exercise_id_seq')).rows, exerciseSequence);
   const tableCounts = async () => (await db.query(`SELECT
     (SELECT count(*) FROM courses) AS courses,
     (SELECT count(*) FROM topics) AS topics,
@@ -160,6 +165,7 @@ test('recorded 003 upgrade, repeated seeding and application adapters preserve s
   const previousCounts = await tableCounts();
   await apply(db, [referenceSeed, referenceSeed]);
   assert.deepEqual(await exerciseCodes(db), expectedCodes);
+  assert.deepEqual((await db.query('SELECT last_value, is_called FROM exercises_exercise_id_seq')).rows, exerciseSequence);
   assert.deepEqual(await tableCounts(), previousCounts);
   assert.deepEqual(await learnerHistory(db), previousHistory);
   assert.equal((await db.query('SELECT prompt FROM exercises WHERE exercise_id = 9001')).rows[0].prompt,
@@ -203,7 +209,10 @@ test('recorded 003 upgrade, repeated seeding and application adapters preserve s
     const attempt = (exerciseId, submittedAnswer) => submitDiagnosticAttempt(
       postgresAttemptPersistence, { learnerId: owner, exerciseId, submittedAnswer },
     );
-    assert.equal((await attempt(9001, 'I need to convert the string into an integer.')).kind, 'correct');
+    const correct = await attempt(9001, 'I need to convert the string into an integer.');
+    assert.equal(correct.kind, 'correct');
+    assert.deepEqual((await db.query('SELECT exercise_id, is_correct FROM attempts WHERE attempt_id = $1',
+      [correct.attemptId])).rows, [{ exercise_id: '9001', is_correct: true }]);
     const classified = await attempt(9002, 'Į requires the nominative case.');
     assert.equal(classified.kind, 'incorrect');
     const id = classified.recommendation.recommendation_id;
@@ -218,13 +227,70 @@ test('recorded 003 upgrade, repeated seeding and application adapters preserve s
   }
 });
 
-test('ambiguous legacy exercise identity rolls back the migration', async t => {
+test('edited diagnostics at the original classifier IDs retain both strategies', async t => {
   const db = await disposableDatabase(t);
-  await apply(db, [...versions, legacySeed]);
-  await db.query(`INSERT INTO exercises (topic_id, prompt, exercise_type)
-    SELECT topic_id, prompt, exercise_type FROM exercises WHERE exercise_id = 1`);
-  await assert.rejects(migrate(db, { adoptThrough: '003' }), { code: '23505' });
-  assert.equal((await db.query("SELECT to_regnamespace('assessment_migrations') AS ledger")).rows[0].ledger, null);
-  assert.equal((await db.query(`SELECT count(*) AS count FROM information_schema.columns
-    WHERE table_name = 'exercises' AND column_name = 'exercise_code'`)).rows[0].count, '0');
+  await apply(db, [...versions, legacySeed, demoSeed]);
+  await db.query("UPDATE exercises SET prompt = 'Reworded: ' || prompt");
+  const history = await learnerHistory(db);
+  assert.deepEqual(await migrate(db, { adoptThrough: '003' }), { adopted: 3, applied: 1 });
+  assert.deepEqual(await exerciseCodes(db), [
+    { exercise_id: '1', exercise_code: 'python-type-mismatch' },
+    { exercise_id: '2', exercise_code: 'lithuanian-accusative-case' },
+  ]);
+  assert.deepEqual(await learnerHistory(db), history);
+  await apply(db, [referenceSeed, referenceSeed]);
+  assert.equal((await exerciseCodes(db)).length, 2);
+  assert.deepEqual(await learnerHistory(db), history);
 });
+
+const rollbackCases = [
+  {
+    name: 'duplicate legacy prompt',
+    change: `INSERT INTO exercises (topic_id, prompt, exercise_type)
+      SELECT topic_id, prompt, exercise_type FROM exercises WHERE exercise_id = 1`,
+    message: /cannot uniquely verify python-type-mismatch/,
+  },
+  {
+    name: 'canonical prompt and conflicting rule evidence on different rows',
+    change: `WITH duplicate AS (
+        INSERT INTO exercises (topic_id, prompt, exercise_type)
+        SELECT topic_id, 'Edited duplicate', exercise_type FROM exercises WHERE exercise_id = 1
+        RETURNING exercise_id
+      )
+      INSERT INTO exercise_answer_rules (exercise_id, rule_version, expected_answer, error_category_id)
+      SELECT duplicate.exercise_id, ar.rule_version, ar.expected_answer, ar.error_category_id
+      FROM duplicate CROSS JOIN exercise_answer_rules ar
+      WHERE ar.exercise_id = 1 AND ar.rule_version = 1`,
+    message: /cannot uniquely verify python-type-mismatch/,
+  },
+  {
+    name: 'edited prompt and unrecognizable rule',
+    change: `UPDATE exercises SET prompt = 'Edited prompt' WHERE exercise_id = 1;
+      UPDATE exercise_answer_rules SET expected_answer = 'Edited rule' WHERE exercise_id = 1`,
+    message: /cannot uniquely verify python-type-mismatch/,
+  },
+  {
+    name: 'previously classified exercise moved outside the verified catalog coordinates',
+    change: `UPDATE exercises SET topic_id = (SELECT topic_id FROM topics WHERE topic_code = 'TYPE_CONVERSION')
+      WHERE exercise_id = 1`,
+    message: /cannot preserve the legacy classifier mapping/,
+  },
+];
+
+for (const { name, change, message } of rollbackCases) {
+  test(`${name} rolls back migration 004 atomically`, async t => {
+    const db = await disposableDatabase(t);
+    await apply(db, [...versions, legacySeed, demoSeed]);
+    await db.query(change);
+    const history = await learnerHistory(db);
+    const exercises = (await db.query('SELECT * FROM exercises ORDER BY exercise_id')).rows;
+    const sequence = (await db.query('SELECT last_value, is_called FROM exercises_exercise_id_seq')).rows;
+    await assert.rejects(migrate(db, { adoptThrough: '003' }), { code: 'P0404', message });
+    assert.equal((await db.query("SELECT to_regnamespace('assessment_migrations') AS ledger")).rows[0].ledger, null);
+    assert.equal((await db.query(`SELECT count(*) AS count FROM information_schema.columns
+      WHERE table_name = 'exercises' AND column_name = 'exercise_code'`)).rows[0].count, '0');
+    assert.deepEqual((await db.query('SELECT * FROM exercises ORDER BY exercise_id')).rows, exercises);
+    assert.deepEqual((await db.query('SELECT last_value, is_called FROM exercises_exercise_id_seq')).rows, sequence);
+    assert.deepEqual(await learnerHistory(db), history);
+  });
+}

@@ -143,7 +143,11 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
     console.log(`Schema baseline recorded: ${result.adopted} adopted, ${result.applied} applied`);
   } catch (error) {
     // PostgreSQL diagnostics can include connection or row details.
-    console.error(error instanceof Error && !error.code ? error.message : 'PostgreSQL migration failed');
+    if (error?.code === 'P0404') {
+      console.error('Migration 004 could not verify the legacy exercise identities. Inspect catalog placement and version-1 rules using database/README.md before retrying or reseeding.');
+    } else {
+      console.error(error instanceof Error && !error.code ? error.message : 'PostgreSQL migration failed');
+    }
     process.exitCode = 1;
   } finally {
     await client.end();
