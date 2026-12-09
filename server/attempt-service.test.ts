@@ -4,9 +4,11 @@ import type { AttemptTransaction } from './attempt-service.ts';
 
 const python = {
   learnerId: '9007199254740993',
-  exerciseId: 1,
+  exerciseId: 72,
   submittedAnswer: 'Python compares strings and integers automatically.',
 };
+const pythonCode = 'python-type-mismatch';
+const lithuanianCode = 'lithuanian-accusative-case';
 const assessmentRule = {
   answer_rule_id: '13', expected_answer: 'Approved explanation', error_category_id: '7',
 };
@@ -23,7 +25,7 @@ function fixture() {
     rollback: vi.fn(async () => {}),
     release: vi.fn<(discard: boolean) => void>(),
     learnerExists: vi.fn<AttemptTransaction['learnerExists']>().mockResolvedValue(true),
-    activeExerciseExists: vi.fn<AttemptTransaction['activeExerciseExists']>().mockResolvedValue(true),
+    findActiveExercise: vi.fn<AttemptTransaction['findActiveExercise']>().mockResolvedValue({ code: pythonCode }),
     findLatestAssessmentRule: vi.fn<AttemptTransaction['findLatestAssessmentRule']>().mockResolvedValue(assessmentRule),
     insertAttempt: vi.fn<AttemptTransaction['insertAttempt']>().mockResolvedValue(attemptId),
     findPreferredRecommendation: vi.fn<AttemptTransaction['findPreferredRecommendation']>().mockResolvedValue(preferredRule),
@@ -34,14 +36,15 @@ function fixture() {
 
 describe('submitDiagnosticAttempt', () => {
   it.each([
-    [1, 'I need to convert the string into an integer.'],
-    [2, 'Aš einu į mokyklą.'],
-  ])('commits only a correct attempt for exercise %i', async (exerciseId, submittedAnswer) => {
+    [72, pythonCode, 'I need to convert the string into an integer.'],
+    [71, lithuanianCode, 'Aš einu į mokyklą.'],
+  ])('commits only a correct attempt for exercise %i', async (exerciseId, code, submittedAnswer) => {
     const { tx, persistence } = fixture();
+    tx.findActiveExercise.mockResolvedValue({ code });
     const input = { ...python, exerciseId, submittedAnswer };
     expect(await submitDiagnosticAttempt(persistence, input)).toEqual({ kind: 'correct', attemptId });
     expect(tx.learnerExists).toHaveBeenCalledWith(input.learnerId);
-    expect(tx.activeExerciseExists).toHaveBeenCalledWith(exerciseId);
+    expect(tx.findActiveExercise).toHaveBeenCalledWith(exerciseId);
     expect(tx.findLatestAssessmentRule).toHaveBeenCalledWith(exerciseId);
     expect(tx.insertAttempt).toHaveBeenCalledWith(input, '13', true, null);
     expect(tx.begin).toHaveBeenCalledBefore(tx.insertAttempt);
@@ -54,10 +57,11 @@ describe('submitDiagnosticAttempt', () => {
   });
 
   it.each([
-    [1, python.submittedAnswer, 'Type Conversion'],
-    [2, 'Į requires the nominative case.', 'Accusative Case'],
-  ])('uses the selected rule and commits an incorrect attempt for exercise %i', async (exerciseId, submittedAnswer, topic) => {
+    [72, pythonCode, python.submittedAnswer, 'Type Conversion'],
+    [71, lithuanianCode, 'Į requires the nominative case.', 'Accusative Case'],
+  ])('uses the selected rule and commits an incorrect attempt for exercise %i', async (exerciseId, code, submittedAnswer, topic) => {
     const { tx, persistence } = fixture();
+    tx.findActiveExercise.mockResolvedValue({ code });
     tx.findPreferredRecommendation.mockResolvedValue({ ...preferredRule, recommended_topic: topic });
     const input = { ...python, exerciseId, submittedAnswer };
     expect(await submitDiagnosticAttempt(persistence, input)).toEqual({
@@ -77,10 +81,11 @@ describe('submitDiagnosticAttempt', () => {
   });
 
   it.each([
-    [1, 'Python has a problem with this variable.'],
-    [2, 'Į takes the accusative but į takes the nominative.'],
-  ])('rolls back without a write when exercise %i is uncertain', async (exerciseId, submittedAnswer) => {
+    [72, pythonCode, 'Python has a problem with this variable.'],
+    [71, lithuanianCode, 'Į takes the accusative but į takes the nominative.'],
+  ])('rolls back without a write when exercise %i is uncertain', async (exerciseId, code, submittedAnswer) => {
     const { tx, persistence } = fixture();
+    tx.findActiveExercise.mockResolvedValue({ code });
     expect(await submitDiagnosticAttempt(persistence, { ...python, exerciseId, submittedAnswer }))
       .toEqual({ kind: 'uncertain' });
     expect(tx.insertAttempt).not.toHaveBeenCalled();
@@ -92,7 +97,7 @@ describe('submitDiagnosticAttempt', () => {
 
   it.each([
     ['learner_missing', (tx: ReturnType<typeof fixture>['tx']) => tx.learnerExists.mockResolvedValue(false)],
-    ['exercise_missing', (tx: ReturnType<typeof fixture>['tx']) => tx.activeExerciseExists.mockResolvedValue(false)],
+    ['exercise_missing', (tx: ReturnType<typeof fixture>['tx']) => tx.findActiveExercise.mockResolvedValue(undefined)],
     ['assessment_rule_missing', (tx: ReturnType<typeof fixture>['tx']) => tx.findLatestAssessmentRule.mockResolvedValue(undefined)],
   ] as const)('rolls back a %s outcome without writes', async (kind, arrange) => {
     const { tx, persistence } = fixture();

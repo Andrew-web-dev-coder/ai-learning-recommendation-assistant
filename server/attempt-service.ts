@@ -24,7 +24,7 @@ export interface AttemptTransaction {
   rollback(): Promise<void>;
   release(discard: boolean): void;
   learnerExists(learnerId: string): Promise<boolean>;
-  activeExerciseExists(exerciseId: number): Promise<boolean>;
+  findActiveExercise(exerciseId: number): Promise<{ code: string | null } | undefined>;
   findLatestAssessmentRule(exerciseId: number): Promise<AssessmentRule | undefined>;
   insertAttempt(
     input: DiagnosticAttempt, ruleId: string, isCorrect: boolean, errorCategoryId: string | null,
@@ -66,12 +66,13 @@ export type AttemptOutcome = AssessmentOutcome
 
 async function assessAttempt(tx: AttemptTransaction, input: DiagnosticAttempt): Promise<AssessmentOutcome> {
   if (!await tx.learnerExists(input.learnerId)) return { kind: 'learner_missing' };
-  if (!await tx.activeExerciseExists(input.exerciseId)) return { kind: 'exercise_missing' };
+  const exercise = await tx.findActiveExercise(input.exerciseId);
+  if (!exercise) return { kind: 'exercise_missing' };
 
   const rule = await tx.findLatestAssessmentRule(input.exerciseId);
   if (!rule) return { kind: 'assessment_rule_missing' };
 
-  const assessment = assessAnswer(input.exerciseId, input.submittedAnswer);
+  const assessment = assessAnswer(exercise.code, input.submittedAnswer);
   if (assessment.status === 'uncertain') return { kind: 'uncertain' };
   if (assessment.status === 'correct') {
     const attemptId = await tx.insertAttempt(input, rule.answer_rule_id, true, null);

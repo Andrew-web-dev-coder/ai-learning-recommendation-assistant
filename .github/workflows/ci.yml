@@ -92,11 +92,12 @@ jobs:
             createdb --maintenance-db=postgres --template=template0 --encoding=UTF8 "$PGDATABASE"
             PGCLIENTENCODING="$encoding" psql -X -v ON_ERROR_STOP=1 \
               -f database/migrations/001_initial_schema.sql \
+              -f database/migrations/004_stable_exercise_identity.sql \
               -f database/seeds/001_reference_data.sql \
               -f database/seeds/002_demo_attempts.sql
-            actual=$(PGCLIENTENCODING=UTF8 psql -X -v ON_ERROR_STOP=1 -Atc "SELECT expected_answer FROM exercise_answer_rules WHERE exercise_id = 2")
+            actual=$(PGCLIENTENCODING=UTF8 psql -X -v ON_ERROR_STOP=1 -Atc "SELECT expected_answer FROM exercise_answer_rules JOIN exercises USING (exercise_id) WHERE exercise_code = 'lithuanian-accusative-case'")
             test "$actual" = 'The correct form is mokyklą because į requires the accusative case for direction.'
-            demo=$(PGCLIENTENCODING=UTF8 psql -X -v ON_ERROR_STOP=1 -Atc "SELECT r.explanation FROM recommendations r JOIN attempts a USING (attempt_id) WHERE a.exercise_id = 2")
+            demo=$(PGCLIENTENCODING=UTF8 psql -X -v ON_ERROR_STOP=1 -Atc "SELECT r.explanation FROM recommendations r JOIN attempts a USING (attempt_id) JOIN exercises e ON e.exercise_id = a.exercise_id WHERE e.exercise_code = 'lithuanian-accusative-case'")
             test "$demo" = 'The Lithuanian preposition į indicating direction requires the accusative case: į mokyklą.'
           done
 

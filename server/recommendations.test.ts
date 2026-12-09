@@ -1,34 +1,51 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { saveDecision } from './recommendations.ts';
+import { describe, expect, it, vi } from 'vitest';
+import { saveDecision, type DecisionRepository } from './recommendations.ts';
 
-const { query } = vi.hoisted(() => ({ query: vi.fn() }));
-vi.mock('./db.ts', () => ({ pool: { query } }));
+function fixture() {
+  return {
+    decidePending: vi.fn<DecisionRepository['decidePending']>(),
+    ownsRecommendation: vi.fn<DecisionRepository['ownsRecommendation']>(),
+  };
+}
 
-beforeEach(() => query.mockReset());
+const learnerId = '9';
+const recommendationId = '9007199254740993';
 
 describe('saveDecision', () => {
   it.each(['accepted', 'rejected'] as const)('returns the saved %s decision', async decision => {
-    const recommendation = { recommendation_id: '25', attempt_id: '12', learner_decision: decision };
-    query.mockResolvedValueOnce({ rows: [recommendation] });
-    expect(await saveDecision('9', '25', decision)).toEqual({ status: 'saved', recommendation });
-    expect(query).toHaveBeenCalledTimes(1);
-    expect(query).toHaveBeenCalledWith(expect.any(String), [decision, '25', '9']);
+    const repository = fixture();
+    const recommendation = { recommendation_id: recommendationId, attempt_id: '12', learner_decision: decision };
+    repository.decidePending.mockResolvedValue(recommendation);
+    expect(await saveDecision(repository, learnerId, recommendationId, decision)).toEqual({ status: 'saved', recommendation });
+    expect(repository.decidePending).toHaveBeenCalledExactlyOnceWith(learnerId, recommendationId, decision);
+    expect(repository.ownsRecommendation).not.toHaveBeenCalled();
   });
 
-  it.each([[1, 'decided'], [0, 'missing']])(
-    'reports %s owned records as %s after the conditional update changes no rows',
-    async (rowCount, status) => {
-      query.mockResolvedValueOnce({ rows: [] }).mockResolvedValueOnce({ rowCount });
-      expect(await saveDecision('9', '25', 'accepted')).toEqual({ status });
-      expect(query).toHaveBeenCalledTimes(2);
-      expect(query).toHaveBeenNthCalledWith(2, expect.any(String), ['25', '9']);
+  it.each([[true, 'decided'], [false, 'missing']] as const)(
+    'reports ownership %s as %s after the conditional update changes no rows',
+    async (owned, status) => {
+      const repository = fixture();
+      repository.decidePending.mockResolvedValue(undefined);
+      repository.ownsRecommendation.mockResolvedValue(owned);
+      expect(await saveDecision(repository, learnerId, recommendationId, 'accepted')).toEqual({ status });
+      expect(repository.decidePending).toHaveBeenCalledBefore(repository.ownsRecommendation);
+      expect(repository.ownsRecommendation).toHaveBeenCalledExactlyOnceWith(learnerId, recommendationId);
     },
   );
 
-  it('propagates database failures for HTTP error handling', async () => {
+  it('propagates update failures without reading ownership', async () => {
+    const repository = fixture();
     const failure = new Error('database failure');
-    query.mockRejectedValueOnce(failure);
-    await expect(saveDecision('9', '25', 'accepted')).rejects.toBe(failure);
-    expect(query).toHaveBeenCalledTimes(1);
+    repository.decidePending.mockRejectedValue(failure);
+    await expect(saveDecision(repository, learnerId, recommendationId, 'accepted')).rejects.toBe(failure);
+    expect(repository.decidePending).toHaveBeenCalledTimes(1);
+    expect(repository.ownsRecommendation).not.toHaveBeenCalled();
+  });
+
+  it('propagates ownership lookup failures', async () => {
+    const repository = fixture();
+    const failure = new Error('database failure');
+    repository.ownsRecommendation.mockRejectedValue(failure);
+    await expect(saveDecision(repository, learnerId, recommendationId, 'accepted')).rejects.toBe(failure);
   });
 });

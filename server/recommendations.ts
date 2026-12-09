@@ -1,30 +1,24 @@
-import { pool } from './db.ts';
+export type Decision = 'accepted' | 'rejected';
 
-type Decision = 'accepted' | 'rejected';
-
-interface SavedRecommendation {
+export interface SavedRecommendation {
   recommendation_id: string;
   attempt_id: string;
   learner_decision: Decision;
 }
 
-export async function saveDecision(learnerId: string, recommendationId: string, decision: Decision) {
-  const { rows } = await pool.query<SavedRecommendation>(
-    `UPDATE recommendations
-     SET learner_decision = $1
-     WHERE recommendation_id = $2
-       AND learner_decision = 'pending'
-       AND EXISTS (SELECT 1 FROM attempts a
-                   WHERE a.attempt_id = recommendations.attempt_id AND a.learner_id = $3)
-     RETURNING recommendation_id, attempt_id, learner_decision`,
-    [decision, recommendationId, learnerId],
-  );
-  if (rows[0]) return { status: 'saved' as const, recommendation: rows[0] };
+export interface DecisionRepository {
+  // Apply the ownership and pending predicates atomically.
+  decidePending(learnerId: string, recommendationId: string, decision: Decision):
+    Promise<SavedRecommendation | undefined>;
+  ownsRecommendation(learnerId: string, recommendationId: string): Promise<boolean>;
+}
 
-  const existing = await pool.query(
-    `SELECT 1 FROM recommendations JOIN attempts USING (attempt_id)
-     WHERE recommendation_id = $1 AND learner_id = $2`,
-    [recommendationId, learnerId],
-  );
-  return { status: existing.rowCount ? 'decided' as const : 'missing' as const };
+export async function saveDecision(
+  repository: DecisionRepository, learnerId: string, recommendationId: string, decision: Decision,
+) {
+  const recommendation = await repository.decidePending(learnerId, recommendationId, decision);
+  if (recommendation) return { status: 'saved' as const, recommendation };
+
+  const owned = await repository.ownsRecommendation(learnerId, recommendationId);
+  return { status: owned ? 'decided' as const : 'missing' as const };
 }

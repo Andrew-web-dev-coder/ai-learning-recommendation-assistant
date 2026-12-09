@@ -15,7 +15,7 @@ The [contract suite](../../tests/api.contract.mjs) selects the declared response
 
 ## Reproduce business logic coverage
 
-Run `npm ci` and `npm run test:coverage` with Node 24. The command writes a terminal summary, JSON counts to `coverage/business/coverage-summary.json`, and an HTML report at `coverage/business/index.html`. The [coverage configuration](../../vitest.business.config.ts) lists the classifier, the diagnostic attempt service, and the decision outcome module. It runs their unit tests and enforces a 70% line threshold for each source file, including files with no executed lines. Update the scope when adding business logic modules.
+Run `npm ci` and `npm run test:coverage` with Node 24. The command writes a terminal summary, JSON counts to `coverage/business/coverage-summary.json`, and an HTML report at `coverage/business/index.html`. The [coverage configuration](../../vitest.business.config.ts) lists the classifier, the diagnostic attempt service, the catalog service and the decision service. It runs their unit tests and enforces a 70% line threshold for each source file, including files with no executed lines. Update the scope when adding business logic modules.
 
 The service tests use the real classifier and a fake transaction. They verify the use of the latest assessment rule and preferred recommendation returned by persistence. SQL rule ordering, writes, transaction atomicity and concurrent decisions are verified independently against live PostgreSQL. HTTP handlers, authentication, deployment and database adapters are outside the unit coverage gate. The [assessment evidence matrix](../BACKEND_ASSESSMENT_AUDIT.md#december-8-diagnostic-attempt-service-follow-up) records the baseline and current counts.
 
@@ -49,6 +49,13 @@ Fresh contract and browser fixtures bootstrap through the owner-only versioned S
 - Access cases verify OIDC state validation, unmapped and revoked identities, anonymous writes, CSRF, cross-learner decisions, logout invalidation, both request quotas and sanitized 503 readiness failures.
 - Run `npx playwright install chromium` and `npm run test:e2e` with the same `CONTRACT_DB_URL` for browser checks. The browser suite uses the same local OIDC and live PostgreSQL harness and includes browser sign-in and logout.
 
+## AND-17 conformance and identity checks
+
+- `npm test -- server/` verifies transactional outcomes, catalog missing versus empty behavior, decision outcomes and dependency failures using application ports.
+- With the disposable database configured as above, `node --test tests/migration.check.mjs` applies migration 004 to fresh databases, seeded legacy prefixes and a ledger-managed 003 database. It verifies repeat seeding, preserved history and rollback on ambiguous or unmappable legacy identities. A diagnostic whose prompt was edited before migration must still persist a classified attempt on its original ID. It invokes the production catalog, attempt and decision adapters through the same services with shifted exercise IDs and a legacy-encoded prompt. The wider `npm run test:contract` also covers restricted runtime grants, BIGINT, concurrent decisions and HTTP/security behavior.
+- For the local image smoke and browser checks, run `docker build --platform linux/amd64 --tag assessment:and17 .` and `APP_SERVICE_TEST_IMAGE=assessment:and17 npx playwright test` with the disposable PostgreSQL URL configured. The [container workflow](../../.github/workflows/azure-release.yml) specifies its image assertions and fail-closed startup check.
+- For the release ZIP, run `bash scripts/package-app-service.sh /tmp/and17-app-service.zip`, extract it to a new directory and run `APP_SERVICE_RELEASE_DIR=/path/to/extracted-release npx playwright test` against the same disposable service.
+
 ## CI and interpreting output
 
 The [workflow](../../.github/workflows/ci.yml) retains its independent OpenAPI, unit, lint and build job. The HTTP job waits for PostgreSQL health, installs the lockfile, then invokes the fixture runner. Node reports named tests with pass, fail, skipped and cancelled totals. A failed status or schema includes the operation and validation details. A successful run ends with zero failures, skips or cancellations. CI retires its service on job exit. Use the PR's check run for the result of a specific commit.
@@ -58,6 +65,6 @@ The [workflow](../../.github/workflows/ci.yml) retains its independent OpenAPI, 
 - **Connection refused:** wait for `pg_isready`, check the mapped port and confirm that the synthetic URL uses the explicit loopback address. A database permission error requires a dedicated service with database creation privileges.
 - **API readiness failure:** inspect the emitted child process output and confirm Node.js 24, dependencies and seed SQL. Retry the whole suite if an unrelated process claimed the temporary API port.
 - **Wrong HTTP status or media:** check the request, parser behavior and applicable handler. Compare the returned response with OpenAPI before modifying assertions.
-- **Unexpected uncertain result:** use a fresh reference seed. The classifier's Python and Lithuanian exercise IDs are 1 and 2, and matching is deterministic.
+- **Unexpected uncertain result:** use a fresh reference seed. Verify migration 004 and the stable codes on the two built-in exercise rows. An unregistered code yields uncertainty. See the [identity strategy](ARCHITECTURE.md#stable-exercise-identity).
 
 The suites exercise a real provider, Express and disposable PostgreSQL over loopback. Production TLS, proxy behavior, external provider configuration, load and arbitrary network disconnections at commit time remain outside this verification.

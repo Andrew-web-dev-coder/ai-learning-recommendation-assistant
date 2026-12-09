@@ -5,7 +5,7 @@ import { assessAnswer } from './assessment';
 describe('Python assessment', () => {
   it('accepts an approved correct explanation', () => {
     const result = assessAnswer(
-      1,
+      'python-type-mismatch',
       'I need to convert the string into an integer.'
     );
 
@@ -14,7 +14,7 @@ describe('Python assessment', () => {
 
   it('detects an approved misconception', () => {
     const result = assessAnswer(
-      1,
+      'python-type-mismatch',
       'Python compares strings and integers automatically.'
     );
 
@@ -23,7 +23,7 @@ describe('Python assessment', () => {
 
   it('does not guess when the answer is unclear', () => {
     const result = assessAnswer(
-      1,
+      'python-type-mismatch',
       'Python has a problem with this variable.'
     );
 
@@ -34,7 +34,7 @@ describe('Python assessment', () => {
 describe('Lithuanian assessment', () => {
   it('accepts the corrected sentence', () => {
     const result = assessAnswer(
-      2,
+      'lithuanian-accusative-case',
       'Aš einu į mokyklą.'
     );
 
@@ -43,7 +43,7 @@ describe('Lithuanian assessment', () => {
 
   it('detects an incorrect case explanation', () => {
     const result = assessAnswer(
-      2,
+      'lithuanian-accusative-case',
       'Į requires the nominative case.'
     );
 
@@ -52,7 +52,7 @@ describe('Lithuanian assessment', () => {
 
   it('does not classify unknown answers as errors', () => {
     const result = assessAnswer(
-      2,
+      'lithuanian-accusative-case',
       'Something is wrong with the sentence.'
     );
 
@@ -88,14 +88,20 @@ describe('Lithuanian learner formulations', () => {
     ['Something seems off. Use mokyklą.', 'uncertain'],
     ['As einu i mokykla.', 'uncertain'],
   ])('assesses %s as %s', (answer, status) => {
-    expect(assessAnswer(2, answer)).toMatchObject({ status, method: 'deterministic' });
+    expect(assessAnswer('lithuanian-accusative-case', answer)).toMatchObject({ status, method: 'deterministic' });
   });
 
   it.each(['', '  \t\n '])('handles blank input %j without a verdict', answer => {
-    expect(assessAnswer(2, answer)).toEqual({
+    expect(assessAnswer('lithuanian-accusative-case', answer)).toEqual({
       status: 'uncertain',
       method: 'deterministic',
       reason: 'Empty answer',
     });
+  });
+});
+
+it.each([null, 'unregistered-exercise', 'toString'])('returns uncertainty for exercise code %j', code => {
+  expect(assessAnswer(code, 'I need to convert the string into an integer.')).toMatchObject({
+    status: 'uncertain', method: 'deterministic',
   });
 });

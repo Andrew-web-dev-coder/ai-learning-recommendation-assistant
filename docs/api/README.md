@@ -34,6 +34,7 @@ Install Node.js 24 and PostgreSQL, then run `npm ci`. Create a fresh UTF-8 datab
 psql -X -v ON_ERROR_STOP=1 -d your_local_db -f database/migrations/001_initial_schema.sql
 psql -X -v ON_ERROR_STOP=1 -d your_local_db -f database/migrations/002_indexes.sql
 psql -X -v ON_ERROR_STOP=1 -d your_local_db -f database/migrations/003_assessor_identities.sql
+psql -X -v ON_ERROR_STOP=1 -d your_local_db -f database/migrations/004_stable_exercise_identity.sql
 psql -X -v ON_ERROR_STOP=1 -d your_local_db -f database/seeds/001_reference_data.sql
 ```
 

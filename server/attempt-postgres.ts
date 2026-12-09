@@ -21,10 +21,10 @@ export const postgresAttemptPersistence: AttemptPersistence = {
         return rows.length !== 0;
       },
 
-      async activeExerciseExists(exerciseId) {
-        const rows = await db.select({ id: exercises.exerciseId }).from(exercises)
+      async findActiveExercise(exerciseId) {
+        const [exercise] = await db.select({ code: exercises.exerciseCode }).from(exercises)
           .where(and(eq(exercises.exerciseId, BigInt(exerciseId)), eq(exercises.isActive, true)));
-        return rows.length !== 0;
+        return exercise;
       },
 
       async findLatestAssessmentRule(exerciseId) {
