@@ -90,6 +90,13 @@ export async function startContractEnvironment(context, { serveFrontend, writeLi
   runtimeCreated = true;
   const grants = await readFile(new URL('database/deployment/runtime-grants.sql', root), 'utf8');
   await db.query(grants.replaceAll(':"DBNAME"', `"${database}"`).replaceAll(':"runtime_role"', `"${runtime}"`));
+  const probe = new pg.Client({ ...config, database, user: runtime, password: runtimePassword });
+  await probe.connect();
+  try {
+    await probe.query(await readFile(new URL("database/deployment/verify-runtime.sql", root), "utf8"));
+  } finally {
+    await probe.end();
+  }
 
   await db.query(`INSERT INTO learners (learner_id, learner_code) OVERRIDING SYSTEM VALUE
     VALUES (9007199254740992, 'DEMO_LEARNER_002')`);

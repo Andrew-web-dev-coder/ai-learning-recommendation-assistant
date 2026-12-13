@@ -50,6 +50,7 @@ jobs:
       - name: Compile infrastructure offline
         run: |
           az bicep build --file infra/main.bicep --stdout > /dev/null
+          az bicep build --file infra/operator.bicep --stdout > /dev/null
           AND13_POSTGRES_ADMIN_PASSWORD=offline-compilation-only az bicep build-params --file infra/production.bicepparam --stdout > /dev/null
       - name: Build Linux x64 production image
         run: docker build --platform linux/amd64 --tag "assessment:${GITHUB_SHA}" .
