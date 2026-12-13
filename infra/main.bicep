@@ -1,6 +1,6 @@
 targetScope = 'resourceGroup'
 
-@allowed(['swedencentral'])
+@allowed(['swedencentral', 'northeurope'])
 param location string = 'swedencentral'
 param prefix string
 param appName string
