@@ -13,26 +13,46 @@ export function configureHosting(app: Express) {
   const azure = process.env.APP_SERVICE_INGRESS === '1';
 
   if (serveFrontend) accessSync(frontend + 'index.html', constants.R_OK);
-  if (!azure) return '127.0.0.1';
+  const render = process.env.RENDER_INGRESS === '1';
+  if (!azure && !render) return '127.0.0.1';
+  if (azure && render) throw new Error('Choose one production ingress');
+  const platform = render ? 'Render' : 'App Service';
+  const instance = render ? process.env.RENDER === 'true' : process.env.WEBSITE_INSTANCE_ID;
 
-  if (!serveFrontend || process.env.NODE_ENV !== 'production' || !process.env.WEBSITE_INSTANCE_ID) {
-    throw new Error('App Service ingress requires an Azure production release');
+  if (!serveFrontend || process.env.NODE_ENV !== 'production' || !instance) {
+    throw new Error(render ? 'Render ingress requires a Render production release'
+      : 'App Service ingress requires an Azure production release');
   }
   if (process.env.TRUSTED_PROXY_IP || process.env.DB_TLS !== 'require') {
-    throw new Error('App Service requires verified database TLS and its own ingress configuration');
+    throw new Error(`${platform} requires verified database TLS and its own ingress configuration`);
   }
   for (const name of ['PORT', 'DB_HOST', 'DB_NAME', 'DB_USER', 'DB_PASSWORD']) {
     if (!process.env[name]) throw new Error(`Missing ${name}`);
   }
   const port = Number(process.env.PORT);
-  if (!Number.isInteger(port) || port < 1 || port > 65535) throw new Error('Invalid App Service PORT');
+  if (!Number.isInteger(port) || port < 1 || port > 65535) throw new Error(`Invalid ${platform} PORT`);
   if (process.env.NODE_TLS_REJECT_UNAUTHORIZED === '0') {
-    throw new Error('App Service requires TLS certificate verification');
+    throw new Error(`${platform} requires TLS certificate verification`);
   }
-  // The worker is reachable only through App Service ingress. Only the
-  // immediately adjacent proxy may supply the last (nearest) client address.
-  app.set('trust proxy', (_ip: string, hop: number) => hop === 0);
+  // Azure isolates the worker. Render also permits private network traffic,
+  // so restrict the immediate peer before consuming any forwarded headers.
+  let trustedPeer: (ip: string) => boolean = () => true;
+  if (render) {
+    if (process.env.DB_USER !== 'assessment_runtime') throw new Error('Render requires assessment_runtime');
+    const proxies = process.env.RENDER_PROXY_IPS?.split(',').map(ip => ip.trim());
+    if (!proxies?.length || proxies.some(ip => !isIP(ip))) throw new Error('Invalid RENDER_PROXY_IPS');
+    app.set('trust proxy', proxies);
+    trustedPeer = app.get('trust proxy fn');
+    // Platform liveness probes need no forwarded headers or session.
+    app.get('/healthz', (_req, res) => { res.status(204).end(); });
+  }
+  app.set('trust proxy', (ip: string, hop: number) => hop === 0 && trustedPeer(ip));
   app.use((req, res, next) => {
+    if (!trustedPeer(req.socket.remoteAddress ?? '') ||
+        (render && !req.get('X-Forwarded-For')?.split(',').at(-1)?.trim())) {
+      res.status(400).send('Invalid ingress');
+      return;
+    }
     const forwarded = req.ip ?? '';
     // Some proxies include the ephemeral source port. Rate limits use the IP alone.
     const hostWithPort = /^(?:\[([\da-f:.]+)\]|([\d.]+)):\d{1,5}$/i.exec(forwarded);

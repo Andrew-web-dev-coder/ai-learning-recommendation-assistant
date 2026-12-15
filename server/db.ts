@@ -1,11 +1,11 @@
 
 import 'dotenv/config';
 import { Pool } from 'pg';
+import { databaseEndpoint } from './database-endpoint.ts';
 import { logServiceEvent } from './request-events.ts';
 
 export const pool = new Pool({
-  host: process.env.DB_HOST ?? 'localhost',
-  port: Number(process.env.DB_PORT ?? 5432),
+  ...databaseEndpoint(process.env),
   user: process.env.DB_USER,
   password: process.env.DB_PASSWORD,
   max: 10,
