@@ -217,4 +217,6 @@ recorded demo, official practice completion, or supervisor approval of G0–G4.
 AND-9 changes documentation only. New functionality and official gate decisions
 require separate work and responsible human review.
 
+For Frankfurt hosting, follow the [Render deployment guide](docs/RENDER_DEPLOYMENT.md).
+
 See the [Azure container release guide](docs/AZURE_CONTAINER_RELEASE.md) for the approved production architecture, deployment and recovery steps. The [Cloud assessment checklist](docs/CLOUD_ASSESSMENT_CHECKLIST.md) tracks required evidence.
