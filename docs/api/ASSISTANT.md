@@ -1,0 +1,52 @@
+# Optional assistant backend (AND-29)
+
+POST /api/assistant follows the existing /api resource convention. It accepts a single message without creating a conversation or an assessment attempt. The route runs after the IP limit, origin check, mapped assessor session, subject write limit and 64 KiB JSON parser. It shares the request ID, structured route events and HTTP error catalog.
+
+The service in server/assistant-service.ts validates input and invokes an injected LlmProvider. The OpenAI adapter in server/openai.ts uses Node fetch with a fixed HTTPS endpoint, rejects redirects and sends only the model, trimmed input, output cap and store=false. No tools are supplied. It collects completed assistant output_text parts in order, skipping reasoning items. No learner profile, exercise records or session credentials go to the model. The provider processes submitted text externally. Use synthetic data only. Disabling storage of the response does not guarantee zero provider retention.
+
+## Server settings
+
+Set these in the backend process before startup. Restart after changes.
+
+| Variable | Value |
+|---|---|
+| AI_ASSISTANT_ENABLED | Only exact true enables the feature. Defaults to false. |
+| OPENAI_API_KEY | Required when enabled. Use a restricted Responses Write key. |
+| OPENAI_MODEL | Required when enabled. The example uses the owner-tested gpt-6-luna. |
+| AI_REQUEST_TIMEOUT_MS | Integer 1000–60000, default 20000 including body reading. |
+| AI_MAX_OUTPUT_TOKENS | Integer 16–2048, default 512 including reasoning. |
+
+Missing required settings and invalid bounds leave other routes operational. Credential validity and model access can only be confirmed by the provider. For future Render Docker or Azure App Service releases, inject the key through protected runtime settings (Azure Key Vault reference where available). Keep it out of VITE_ variables, build arguments, images, CI output and request tracing. Leave the feature disabled until cost, privacy and release approval.
+
+## HTTP contract
+
+Send application/json with exactly one nonblank string field, message, up to 2000 UTF-16 code units before trimming. Include the signed-in session cookie and matching Origin. See [OpenAPI](openapi.json). An illustrative 200 response is
+
+```json
+{"text":"Example","usage":{"input_tokens":2,"output_tokens":1,"total_tokens":3}}
+```
+
+Usage is null if counts are absent, negative, inconsistent or unsafe integers. Treat generated text as untrusted. Errors use the existing status=error and message envelope. Invalid input returns 400, missing session 401, rejected origin 403 and local limits 429. Disabled, unconfigured and upstream throttled requests return 503 with distinct messages. Upstream authorization failures, outages, incomplete, refused, malformed or empty output return 502. Local timeout returns 504. There is no automatic retry or fallback answer. Use X-Request-ID to correlate failures without recording prompts or provider bodies.
+
+## Owner-only application smoke test
+
+1. Follow the [local setup](../../README.md#run-the-synthetic-assessment-locally) for Node 24, PostgreSQL and loopback OIDC. Keep the key out of the frontend environment. In the backend terminal only, set AI_ASSISTANT_ENABLED=true and OPENAI_MODEL=gpt-6-luna and inject OPENAI_API_KEY privately from a secret manager. Start npm run server:dev in that terminal.
+2. Sign in as demo-assessor at http://127.0.0.1:5173. If you approve one potentially billable call, run this once in that page's developer console. No key or copied cookie is needed.
+
+```js
+const response = await fetch('/api/assistant', {
+  method: 'POST',
+  headers: { 'Content-Type': 'application/json' },
+  body: JSON.stringify({ message: 'Explain a Python list in one sentence.' })
+})
+const result = await response.json()
+console.log(response.status, response.headers.get('x-request-id'), Boolean(result.text?.trim()), result.usage)
+```
+
+3. Check for 200, a request ID, nonempty text and usage if supplied. Record only the commit, model, status, request ID and counts. Stop the backend, remove the secret and enable flag from the process environment and restart disabled. A valid signed-in request should now return 503 without contacting OpenAI.
+
+The December 18 standalone test verified provider connectivity only. Automated unit and contract checks use synthetic responses. Live application verification remains pending.
+
+## Follow-up
+
+AI-03 adds prompts, scenarios and approved learner context. AI-04 adds chat UI and history. AI-05 covers deeper security and injection defenses. AI-06 evaluates dialogues. AI-07 adds cost and usage controls beyond the shared limits. AI-08 assembles assessment evidence. AI-09 handles deployment. Generated text never determines grades or changes recommendations.

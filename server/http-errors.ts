@@ -1,6 +1,15 @@
 import type { ErrorRequestHandler, Response } from 'express';
 
 const responses = {
+  invalid_message: [400, 'Invalid assistant message'],
+  assistant_disabled: [503, 'Assistant disabled'],
+  assistant_unconfigured: [503, 'Assistant not configured'],
+  assistant_busy: [503, 'Assistant temporarily busy'],
+  assistant_auth_failed: [502, 'Assistant provider authorization failed'],
+  assistant_failed: [502, 'Assistant provider failed'],
+  assistant_invalid_response: [502, 'Invalid assistant response'],
+  assistant_incomplete: [502, 'Incomplete assistant response'],
+  assistant_timeout: [504, 'Assistant timed out'],
   malformed_request: [400, 'Malformed request'],
   invalid_course: [400, 'Invalid course ID'],
   invalid_attempt: [400, 'Invalid learner_id, exercise_id or submitted_answer'],
