@@ -2,6 +2,8 @@
 
 The current database-backed MVP runs a Python and Lithuanian diagnostic workflow. The earlier browser-only JavaScript prototype is described in the [October practice archive](../ARCHITECTURE.md).
 
+An optional [single-turn assistant](ASSISTANT.md) shares the protected API middleware. It sends only the submitted message to OpenAI. It has no access to the grading pipeline or attempt persistence.
+
 ## System context
 
 ```mermaid
