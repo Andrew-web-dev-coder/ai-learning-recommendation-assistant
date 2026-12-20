@@ -43,9 +43,23 @@ const result = await response.json()
 console.log(response.status, response.headers.get('x-request-id'), Boolean(result.text?.trim()), result.usage)
 ```
 
-3. Check for 200, a request ID, nonempty text and usage if supplied. Record only the commit, model, status, request ID and counts. Stop the backend, remove the secret and enable flag from the process environment and restart disabled. A valid signed-in request should now return 503 without contacting OpenAI.
+3. Check for 200, a request ID, nonempty text and usage if supplied. Record the commit, model, status, request ID, nonempty-text check, token counts and backend duration. Omit prompts, generated text and credentials. Stop the backend, remove the secret and enable flag from the process environment and restart disabled. A valid signed-in request should now return 503 without contacting OpenAI.
 
-The December 18 standalone test verified provider connectivity only. Automated unit and contract checks use synthetic responses. Live application verification remains pending.
+## Owner-verified local application results
+
+On December 20, 2026, the owner approved and ran the live smoke test through `POST /api/assistant` at commit `5d355f0d0eb9a0d8e99e8b8a796814e47317cb54` with model `gpt-6-luna`.
+
+| Local request | HTTP result | Request ID |
+|---|---|---|
+| Signed in, assistant enabled | 200, nonempty generated text confirmed | `9a8ed062-8187-468a-9ac9-1d2db0c6a3f8` |
+| Anonymous | 401, Sign-in required | `8ebeb371-a53c-47a3-8e55-552f6fd3320f` |
+| Signed in again after restart with assistant disabled | 503, Assistant disabled | `e7c65d2c-01cc-4f3e-9331-002f3a7b8d71` |
+
+The successful request used 14 input tokens and 21 output tokens (35 total). Backend request duration was 2649 ms.
+
+The owner restarted the backend with `AI_ASSISTANT_ENABLED=false`, removed `OPENAI_API_KEY` from the backend PowerShell environment and confirmed its absence. The Git working tree was clean.
+
+This verifies the local AND-29 backend path. The December 18 standalone test verified provider connectivity only. Automated unit and contract checks use synthetic responses. Production enablement and the full AI Assistant assessment remain outside this verification.
 
 ## Follow-up
 
