@@ -72,6 +72,19 @@ test('Structured request events correlate responses and exclude sensitive data',
     expected.set(id, { severity, event, route, status });
   }
 
+  const assistantRequest = {
+    method: 'POST', headers: { Origin: origin, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ message: marker.answer }),
+  };
+  await check('/api/assistant', {
+    status: 401, severity: 'warn', event: 'sign_in_required', route: '/api/assistant',
+    body: { status: 'error', message: 'Sign-in required' }, request: assistantRequest,
+  });
+  await check('/api/assistant', {
+    status: 503, severity: 'error', event: 'assistant_disabled', route: '/api/assistant',
+    body: { status: 'error', message: 'Assistant disabled' },
+    request: { ...assistantRequest, headers: { ...assistantRequest.headers, Cookie: session.cookie } },
+  });
   await check('/api/health?email=' + marker.email, {
     status: 200, severity: 'info', event: 'request_completed', route: '/api/health', body: { status: 'ok' },
     request: { headers: { 'X-Request-ID': marker.email, Authorization: 'Bearer ' + marker.token } },
@@ -708,4 +721,26 @@ test('Assessor session expires at the ID token deadline even if its cookie is re
   });
   assert.equal(restart.status, 302);
   assert.notEqual(restart.headers.get('set-cookie')?.split(';')[0], session.cookie);
+});
+
+test('Signed-in assistant requests use the adapter and sanitize provider errors', async t => {
+  const lines = [];
+  const { origin } = await startContractEnvironment(t, { mockAssistant: true, onBackendLine: line => lines.push(line) });
+  const session = await signIn(origin);
+  const post = message => fetch(origin + '/api/assistant', {
+    method: 'POST', headers: { Cookie: session.cookie, Origin: origin, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ message }),
+  });
+  assert.equal((await post(' ')).status, 400);
+  const ok = await post('private question');
+  assert.equal(ok.status, 200);
+  const data = await ok.json();
+  validateResponse(spec.paths['/api/assistant'].post, 200, 'application/json', data);
+  assert.deepEqual(data, { text: 'Example', usage: { input_tokens: 2, output_tokens: 1, total_tokens: 3 } });
+  const failure = await post('private failure');
+  assert.equal(failure.status, 502);
+  assert.deepEqual(await failure.json(), { status: 'error', message: 'Assistant provider authorization failed' });
+  for (let i = 0; i < 50 && !lines.join('').includes('assistant_auth_failed'); i++) await delay(20);
+  assert.match(lines.join(''), /assistant_auth_failed/);
+  assert.doesNotMatch(lines.join(''), /fixture-provider-key|private (question|failure|upstream)/);
 });

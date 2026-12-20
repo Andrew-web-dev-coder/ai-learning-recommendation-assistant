@@ -27,7 +27,7 @@ export function contractDatabaseConfig() {
   };
 }
 
-export async function startContractEnvironment(context, { serveFrontend, writeLimit = 30, idTokenLifetime, onBackendLine } = {}) {
+export async function startContractEnvironment(context, { serveFrontend, writeLimit = 30, idTokenLifetime, onBackendLine, mockAssistant } = {}) {
   const config = contractDatabaseConfig();
   const admin = new pg.Client({ ...config, database: 'postgres' });
   const database = 'contract_' + randomUUID().replaceAll('-', '');
@@ -106,6 +106,7 @@ export async function startContractEnvironment(context, { serveFrontend, writeLi
   const origin = `http://127.0.0.1:${port}`;
   const appOrigin = origin;
   const startup = release ? ['run', 'start'] : ['server/index.ts', ...(serveFrontend ? ['--serve-frontend'] : [])];
+  if (mockAssistant) startup.unshift('--import', './tests/mock-openai.mjs');
   const clientId = 'assessment';
   const clientSecret = randomBytes(32).toString('base64url');
   try {
@@ -122,6 +123,7 @@ export async function startContractEnvironment(context, { serveFrontend, writeLi
   // npm start is the Azure entry point. Capture and terminate its process group
   // so its Node child exits before the disposable database is dropped.
   const appEnv = {
+    AI_ASSISTANT_ENABLED: 'false',
     NODE_ENV: 'development', PORT: String(port),
     APP_ORIGIN: appOrigin, OIDC_ISSUER: oidc.issuer, OIDC_CLIENT_ID: clientId,
     OIDC_CLIENT_SECRET: clientSecret, SESSION_SECRET: randomBytes(32).toString('base64url'),
