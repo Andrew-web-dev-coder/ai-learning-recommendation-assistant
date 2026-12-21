@@ -1,3 +1,4 @@
+import { readContext } from './assistant-context.ts';
 
 import { createAssistant } from './assistant-service.ts';
 import { openAI } from './openai.ts';
@@ -15,7 +16,7 @@ import { saveDecision } from './recommendations.ts';
 import { configureHosting, mountFrontend } from './hosting.ts';
 
 const app = express();
-const assistant = createAssistant(openAI(process.env));
+const assistant = createAssistant(openAI(process.env), readContext);
 const catalog = createCatalogService(postgresCatalogRepository);
 const PORT = Number(process.env.PORT ?? 3001);
 
@@ -30,7 +31,7 @@ await configureAccess(app);
 app.use(express.json({ limit: '64kb', inflate: false }));
 
 app.post(routes.assistant, async (req, res) => {
-  const result = await assistant(req.body);
+  const result = await assistant(req.body, res.locals.learnerId);
   if (result.kind === 'ok') res.json(result.response);
   else sendHttpError(res, result.kind);
 });

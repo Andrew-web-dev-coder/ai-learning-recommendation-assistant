@@ -52,13 +52,13 @@ export function openAI(env: NodeJS.ProcessEnv, request = fetch):
       !timeout || !maxTokens) return 'assistant_unconfigured';
 
   return {
-    async generate({ message }) {
+    async generate({ message, instructions }) {
       const signal = AbortSignal.timeout(timeout);
       try {
         const res = await request('https://api.openai.com/v1/responses', {
           method: 'POST', signal, redirect: 'error',
           headers: { Authorization: 'Bearer ' + key, 'Content-Type': 'application/json' },
-          body: JSON.stringify({ model, input: message, max_output_tokens: maxTokens, store: false }),
+          body: JSON.stringify({ model, instructions, input: message, max_output_tokens: maxTokens, store: false }),
         });
         if (!res.ok) {
           await res.body?.cancel();

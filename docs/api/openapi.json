@@ -1238,11 +1238,32 @@
                 "required": [
                   "message"
                 ],
+                "oneOf": [
+                  {
+                    "properties": { "scenario": { "enum": ["hint"] } }
+                  },
+                  {
+                    "required": ["scenario", "topic_id"],
+                    "properties": { "scenario": { "enum": ["mistake", "next"] } }
+                  }
+                ],
                 "properties": {
+                  "scenario": {
+                    "type": "string",
+                    "enum": ["hint", "mistake", "next"],
+                    "default": "hint",
+                    "description": "mistake and next require topic_id."
+                  },
+                  "topic_id": {
+                    "type": "string",
+                    "pattern": "^[1-9][0-9]{0,18}$",
+                    "description": "Decimal string from 1 through 9223372036854775807 without leading zeros. The server checks range and active Python or Lithuanian catalog membership."
+                  },
                   "message": {
                     "type": "string",
                     "minLength": 1,
                     "maxLength": 2000,
+                    "description": "Server limit is 2000 UTF-16 code units before trimming.",
                     "pattern": "\\S"
                   }
                 }
@@ -1252,7 +1273,7 @@
         },
         "responses": {
           "200": {
-            "description": "Generated text and optional verified counts",
+            "description": "Topic-scoped replies include the official recommendation or null. Next uses server text with null usage. Other text is advisory. Message-only replies retain text and usage.",
             "content": {
               "application/json": {
                 "schema": {
@@ -1266,6 +1287,17 @@
                     "text": {
                       "type": "string",
                       "minLength": 1
+                    },
+                    "recommendation": {
+                      "description": "Always present with topic_id. Null means no current target. Omitted without topic_id.",
+                      "type": "object",
+                      "nullable": true,
+                      "additionalProperties": false,
+                      "required": ["topic_id", "title"],
+                      "properties": {
+                        "topic_id": { "type": "string", "pattern": "^[1-9][0-9]{0,18}$" },
+                        "title": { "type": "string", "maxLength": 150 }
+                      }
                     },
                     "usage": {
                       "type": "object",
@@ -1297,7 +1329,7 @@
             }
           },
           "400": {
-            "description": "Invalid message or JSON",
+            "description": "Invalid message, scenario, topic reference or JSON",
             "content": {
               "application/json": {
                 "schema": {
