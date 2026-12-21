@@ -744,3 +744,32 @@ test('Signed-in assistant requests use the adapter and sanitize provider errors'
   assert.match(lines.join(''), /assistant_auth_failed/);
   assert.doesNotMatch(lines.join(''), /fixture-provider-key|private (question|failure|upstream)/);
 });
+
+test('Assistant history stays scoped to session and topic', async t => {
+  const { origin, db } = await startContractEnvironment(t, { mockAssistant: true });
+  const first = await signIn(origin);
+  const second = await signIn(origin, 'second-assessor');
+  const post = (session, body, path = '/api/assistant') => fetch(origin + path, {
+    method: 'POST', headers: { Cookie: session.cookie, Origin: origin, 'Content-Type': 'application/json' },
+    body: JSON.stringify(body),
+  });
+  for (const prefix of ['python', 'lithuanian']) {
+    const attempt = attemptExamples[prefix + 'Misconception'].value;
+    const { rows: [topic] } = await db.query('SELECT topic_id FROM exercises WHERE exercise_id=$1', [attempt.exercise_id]);
+    const question = { ...topic, scenario: 'mistake', message: 'check fixture history' };
+    assert.equal((await post(first, attempt, attemptPath)).status, 201);
+    assert.equal((await (await post(first, question)).json()).text, prefix + ':1');
+    assert.equal((await (await post(second, question)).json()).text, prefix + ':0');
+    assert.equal((await post(second, { ...question, learner_id: 1 })).status, 400);
+  }
+  const { rows: [unsupported] } = await db.query(`
+    WITH course AS (INSERT INTO courses (course_code,title) VALUES ('OTHER','Other') RETURNING course_id)
+    INSERT INTO topics (course_id,topic_code,title,position)
+    SELECT course_id,'OTHER','Other',1 FROM course RETURNING topic_id`);
+  assert.equal((await post(first, { message: 'hint', ...unsupported })).status, 400);
+  const { rows: [counts] } = await db.query(`
+    SELECT (SELECT count(*) FROM attempts) AS attempts,
+           (SELECT count(*) FROM recommendations) AS recommendations`);
+  assert.deepEqual(counts, { attempts: '2', recommendations: '2' });
+  assert.equal((await post(first, { message: 'hint', topic_id: '9223372036854775807' })).status, 400);
+});

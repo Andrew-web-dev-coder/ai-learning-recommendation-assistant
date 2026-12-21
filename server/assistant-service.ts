@@ -1,5 +1,8 @@
+import { tutorRequest } from './assistant-prompt.ts';
+
 export interface AssistantRequest {
   message: string;
+  instructions: string;
 }
 
 export interface AssistantResponse {
@@ -16,16 +19,30 @@ export interface LlmProvider {
   generate(request: AssistantRequest): Promise<AssistantOutcome>;
 }
 
-export function createAssistant(provider: LlmProvider | 'assistant_disabled' | 'assistant_unconfigured') {
-  return async (body: unknown) => {
-    if (!body || typeof body !== 'object' || Object.keys(body).length !== 1 ||
-        !('message' in body) || typeof body.message !== 'string' ||
-        body.message.length > 2000 || !body.message.trim()) {
-      return { kind: 'invalid_message' } as const;
-    }
+export interface Progress {
+  course: 'PYTHON' | 'LITHUANIAN';
+  topic: string;
+  attempts: { correct: boolean; exercise: string; review: string | null }[];
+}
+export type ContextReader = (learnerId: string, topicId: string) => Promise<Progress | null>;
+
+export function createAssistant(provider: LlmProvider | 'assistant_disabled' | 'assistant_unconfigured',
+  read?: ContextReader) {
+  return async (body: unknown, learnerId?: string) => {
+    const invalid = { kind: 'invalid_message' } as const;
+    if (!body || typeof body !== 'object' || Array.isArray(body) ||
+        Object.keys(body).some(key => !['message', 'scenario', 'topic_id'].includes(key))) return invalid;
+    const { message, scenario = 'hint', topic_id: id } = body as Record<string, unknown>;
+    if (typeof message !== 'string' || message.length > 2000 || !message.trim() ||
+        (scenario !== 'hint' && scenario !== 'next' && scenario !== 'mistake') ||
+        (scenario !== 'hint' && id === undefined) ||
+        (id !== undefined && (typeof id !== 'string' || !/^[1-9]\d{0,18}$/.test(id) ||
+          BigInt(id) > 9223372036854775807n || !learnerId || !read))) return invalid;
     if (typeof provider === 'string') return { kind: provider };
     try {
-      return await provider.generate({ message: body.message.trim() });
+      const progress = id && learnerId && read ? await read(learnerId, id) : null;
+      if (id && !progress) return invalid;
+      return await provider.generate(tutorRequest(scenario, message.trim(), progress));
     } catch {
       return { kind: 'assistant_failed' } as const;
     }

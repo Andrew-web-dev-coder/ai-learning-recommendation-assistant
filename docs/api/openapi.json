@@ -1239,6 +1239,17 @@
                   "message"
                 ],
                 "properties": {
+                  "scenario": {
+                    "type": "string",
+                    "enum": ["hint", "mistake", "next"],
+                    "default": "hint",
+                    "description": "mistake and next require topic_id."
+                  },
+                  "topic_id": {
+                    "type": "string",
+                    "pattern": "^[1-9][0-9]{0,18}$",
+                    "description": "Positive PostgreSQL BIGINT from the active Python or Lithuanian catalog."
+                  },
                   "message": {
                     "type": "string",
                     "minLength": 1,
