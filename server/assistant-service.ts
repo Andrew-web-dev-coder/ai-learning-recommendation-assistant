@@ -1,3 +1,4 @@
+import type { conversation } from './conversations.ts';
 import { tutorRequest } from './assistant-prompt.ts';
 
 export interface AssistantRequest {
@@ -46,7 +47,7 @@ function conflictsWithTutoring(response: AssistantResponse) {
 
 export function createAssistant(provider: LlmProvider | 'assistant_disabled' | 'assistant_unconfigured',
   read?: ContextReader) {
-  return async (body: unknown, learnerId?: string) => {
+  return async (body: unknown, learnerId?: string, chat?: NonNullable<ReturnType<typeof conversation>>) => {
     const invalid = { kind: 'invalid_message' } as const;
     if (!body || typeof body !== 'object' || Array.isArray(body) ||
         Object.keys(body).some(key => !['message', 'scenario', 'topic_id'].includes(key))) return invalid;
@@ -63,15 +64,18 @@ export function createAssistant(provider: LlmProvider | 'assistant_disabled' | '
       const latest = progress?.attempts[0];
       const recommendation = latest?.correct === false ? latest.review : null;
       if (scenario === 'next') {
+        const text = explainNext(latest, recommendation);
+        chat?.append(message.trim(), text);
         return { kind: 'ok', response: {
-          text: explainNext(latest, recommendation), usage: null, recommendation,
+          text, usage: null, recommendation,
         } } as const;
       }
-      const result = await provider.generate(tutorRequest(scenario, message.trim(), progress));
+      const result = await provider.generate(tutorRequest(scenario, message.trim(), progress, chat?.turns));
       if (result.kind !== 'ok') return result;
       const text = conflictsWithTutoring(result.response)
         ? 'Try explaining your reasoning one step at a time. Which step is unclear?'
         : result.response.text;
+      chat?.append(message.trim(), text);
       const response = { text, usage: result.response.usage };
       return { kind: 'ok', response: progress ? { ...response, recommendation } : response } as const;
     } catch {

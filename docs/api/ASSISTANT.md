@@ -1,4 +1,25 @@
-# Optional assistant backend (AND-29 and AND-30)
+# Course assistant (AND-29 through AND-31)
+
+## Course chat and session history
+
+Sign in, open Introduction to Python or Lithuanian Grammar and expand **Ask the learning assistant**. Select a catalog topic and a hint, mistake explanation or next step. Type a question and activate Send. Tab moves through controls and Enter activates a focused button. New conversation clears the draft, transcript and recommendation and returns focus to the composer. Leaving the course or changing topic also starts fresh. Switching scenarios keeps context. Only **Official recommendation** comes from the response target. Null clears it. AI guidance is untrusted plain text.
+
+Chat is optional. The existing cookie and Origin protections still apply. The UI reads a random per-login X-Session-Marker from GET /api/auth/session. This value confers no access. Each conversation uses a new lowercase UUID in X-Conversation and the current marker on POST /api/assistant with topic_id. A stale marker returns 401 before inference. The server binds the ID to that login, mapped learner and topic. Reuse outside the scope fails. The existing active topic query derives the course. No history or identity fields are accepted in JSON.
+
+The single-process server keeps up to 1,000 conversations in RAM, evicting the oldest insertion first. Each has a fixed ten-minute lifetime limited by login expiry. Expired entries are unusable immediately and swept every minute. Successful turns only are retained, up to five complete pairs, 2,000 UTF-16 units per message and 8,000 total units of prior text. Oldest pairs drop first. Current message and existing bounded progress are separate. Learning tutor v2 receives this history only as untrusted JSON data for hint and mistake. Next uses only the latest diagnostic and never calls the model. Its exchange can appear in subsequent model context. Do not enter personal information.
+
+React keeps the last five exchanges in memory for up to ten minutes from first submission. No chat goes to browser storage, Redux or database. Logout clears server entries and signals other tabs. Returning tabs recheck login. Reset aborts pending UI work and abandons the ID immediately. Authenticated same-origin PATCH /api/assistant with X-Conversation forgets that login's entry (204 even if absent). This cleanup is best effort on reset and unmount. If offline or rate limited, expiry still applies. Late completions cannot reattach discarded entries. Reload, restart or eviction can lose context. There is no cross-device recovery or multi-instance coordination. Cancellation cannot recall a provider request. Retry is manual and could incur another charge.
+
+### Offline-provider owner checks
+
+Use the README synthetic setup with the assistant disabled. No provider key is needed.
+
+1. Sign in, open each course, expand chat by keyboard, pick a topic and submit whitespace. Check validation and focus. Send a valid question and verify the disabled notice. Confirm exercises remain usable.
+2. With the disposable PostgreSQL fixture from [testing](TESTING.md), run `npm run test:contract`. The mock intercepts provider requests. Inspect the conversation test for real follow-up input, login/topic rejection, reset, unchanged attempts and zero extra next calls.
+3. Run `npm run build` then `npx playwright test tutor` for both Chromium layouts. The browser suite uses synthetic replies for network retry, unsafe markup, target clearing and pending changes. Authentication and the disabled endpoint use the real local server. Run with `--headed` to watch locally.
+4. Sign out with another tab open. Check that the previous draft and transcript disappear. Sign in again and check for a fresh conversation.
+
+AND-31 adds three unit/component checks, one PostgreSQL test and four browser cases per layout. The 64 business coverage tests exclude assistant behavior. These checks do not measure live model quality or latency.
 
 POST /api/assistant follows the existing /api resource convention. It accepts a single message without creating a conversation or an assessment attempt. The route runs after the IP limit, origin check, mapped assessor session, subject write limit and 64 KiB JSON parser. It shares the request ID, structured route events and HTTP error catalog.
 
@@ -20,7 +41,7 @@ Missing required settings and invalid bounds leave other routes operational. Cre
 
 ## Tutor v2 and UI contract
 
-Each turn stands alone. The UI can send `{"message":"What should I review?","scenario":"next","topic_id":"1"}` using an actual catalog topic ID. Clear the selection when switching courses. Omit both optional fields for a general hint without a database lookup. Extra fields including learner IDs, history and progress are rejected. Unknown scenarios, missing required topics and unsupported topics return 400 when enabled.
+Without conversation headers each turn stands alone. The UI can send `{"message":"What should I review?","scenario":"next","topic_id":"1"}` using an actual catalog topic ID. Clear the selection when switching courses. Omit both optional fields for a general hint without a database lookup. Extra fields including learner IDs, history and progress are rejected. Unknown scenarios, missing required topics and unsupported topics return 400 when enabled.
 
 | Scenario | Selection and teaching rule |
 |---|---|
@@ -105,4 +126,4 @@ This verifies the local AND-29 backend path. The December 18 standalone test ver
 
 ## Follow-up
 
-AI-04 adds chat UI and history. AI-05 covers deeper security and injection defenses. AI-06 evaluates dialogues. AI-07 adds cost and usage controls beyond the shared limits. AI-08 assembles assessment evidence. AI-09 handles deployment. Generated text never determines grades or changes recommendations.
+AI-05 covers deeper security and injection defenses. AI-06 evaluates dialogues. AI-07 adds cost and usage controls beyond the shared limits. AI-08 assembles assessment evidence. AI-09 handles deployment. Generated text never determines grades or changes recommendations.

@@ -876,3 +876,40 @@ test('Assistant orders five results by timestamp and ID and drops older mistakes
   await inspect('mistake', { mistake: null }, 4);
   assert.deepEqual(await ask(first, topic.topic_id), correctedNext);
 });
+
+test('Conversation follows authenticated topic, forgets on reset and never calls provider for next', async t => {
+  const { origin, db } = await startContractEnvironment(t, { mockAssistant: true });
+  const first = await signIn(origin);
+  const second = await signIn(origin, 'second-assessor');
+  const marker = async session => (await fetch(origin + '/api/auth/session', {
+    headers: { Cookie: session.cookie },
+  })).headers.get('X-Session-Marker');
+  const current = await marker(first);
+  const other = await marker(second);
+  assert.ok(current && other && current !== other);
+  const id = crypto.randomUUID();
+  const { rows: [a,b] } = await db.query('SELECT topic_id FROM topics ORDER BY topic_id LIMIT 2');
+  const send = (message, scenario = 'hint', session = first, token = current, topic = a) =>
+    fetch(origin + '/api/assistant', {
+      method: message ? 'POST' : 'PATCH',
+      headers: { Origin: origin, Cookie: session.cookie, 'Content-Type': 'application/json',
+        'X-Conversation': id, 'X-Session-Marker': token },
+      body: message ? JSON.stringify({ message, scenario, ...topic }) : undefined,
+    });
+  const inspect = async () => {
+    const { text } = await (await send('inspect turns')).json();
+    return JSON.parse(text);
+  };
+  assert.equal((await send('first clue')).status, 200);
+  assert.equal((await send('continue', 'next')).status, 200);
+  assert.equal((await send('switch', 'hint', second)).status, 401);
+  assert.equal((await send('switch', 'hint', second, other)).status, 400);
+  assert.equal((await send('switch', 'hint', first, current, b)).status, 400);
+  const { history, calls } = await inspect();
+  assert.equal(calls, 2);
+  assert.deepEqual(history[0], { user: 'first clue', assistant: 'Example' });
+  assert.equal(history[1].user, 'continue');
+  assert.equal((await send()).status, 204);
+  assert.deepEqual((await inspect()).history, []);
+  assert.equal((await db.query('SELECT * FROM attempts')).rowCount, 0);
+});

@@ -12,7 +12,7 @@ React and TypeScript, Express, PostgreSQL and deterministic recommendations supp
 - [Frontend design system](docs/frontend/DESIGN_SYSTEM.md)
 - [Frontend accessibility and responsive verification](docs/frontend/ACCESSIBILITY.md)
 - [FE-00 frontend baseline audit](docs/frontend/BASELINE_AUDIT.md)
-- [Optional backend tutor, scenarios, learner context, configuration and owner smoke test](docs/api/ASSISTANT.md)
+- [Optional course chat, session history, scenarios, learner context, configuration and owner smoke test](docs/api/ASSISTANT.md)
 - [API documentation and integration tutorial](docs/api/README.md)
 - [OpenAPI 3.0.3 contract](docs/api/openapi.json)
 - [Current architecture and request sequences](docs/api/ARCHITECTURE.md)
