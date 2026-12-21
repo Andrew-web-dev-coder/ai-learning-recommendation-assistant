@@ -9,7 +9,8 @@ export const readContext: ContextReader = async (learnerId, topicId) => {
     FROM topics t JOIN courses c USING (course_id)
     LEFT JOIN LATERAL (
       SELECT a.is_correct AS correct, left(e.prompt, 300) AS exercise,
-        (SELECT target.title FROM recommendations r
+        (SELECT json_build_object('topic_id', target.topic_id::text, 'title', target.title)
+          FROM recommendations r
           JOIN recommendation_rules rr USING (recommendation_rule_id)
           JOIN topics target ON target.topic_id = rr.recommended_topic_id
           WHERE r.attempt_id = a.attempt_id AND target.course_id = t.course_id

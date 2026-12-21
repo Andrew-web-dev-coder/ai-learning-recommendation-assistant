@@ -773,3 +773,106 @@ test('Assistant history stays scoped to session and topic', async t => {
   assert.deepEqual(counts, { attempts: '2', recommendations: '2' });
   assert.equal((await post(first, { message: 'hint', topic_id: '9223372036854775807' })).status, 400);
 });
+
+async function tutorFixture(t) {
+  const { origin, db } = await startContractEnvironment(t, { mockAssistant: true });
+  const first = await signIn(origin);
+  const second = await signIn(origin, 'second-assessor');
+  async function post(session, path, body) {
+    const response = await fetch(origin + path, {
+      method: 'POST', headers: { Cookie: session.cookie, Origin: origin, 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+    });
+    const data = await response.json();
+    assert.equal(response.status, path === attemptPath ? 201 : 200);
+    validateResponse(spec.paths[path].post, response.status, 'application/json', data);
+    return data;
+  }
+  const ask = (session, topic_id, scenario = 'next', message = 'contradict fixture') =>
+    post(session, '/api/assistant', { topic_id, scenario, message });
+  const submit = (prefix, correct = false) => post(first, attemptPath,
+    attemptExamples[prefix + (correct ? 'Correct' : 'Misconception')].value);
+  const snapshot = async () => (await db.query(`
+    SELECT (SELECT jsonb_agg(a ORDER BY attempt_id) FROM attempts a) AS attempts,
+           (SELECT jsonb_agg(r ORDER BY recommendation_id) FROM recommendations r) AS targets`)).rows[0];
+  return { db, first, second, ask, submit, snapshot };
+}
+
+const emptyNext = { text: 'No recommendation yet. Try a diagnostic exercise on this topic first.',
+  usage: null, recommendation: null };
+const correctedNext = { text: 'Your latest attempt was correct. No next topic is recorded. Try another practice exercise.',
+  usage: null, recommendation: null };
+
+for (const [prefix, course, title] of [
+  ['python', 'PYTHON', 'Type Conversion'], ['lithuanian', 'LITHUANIAN', 'Accusative Case'],
+]) {
+  test(course + ' official next topic follows the latest persisted diagnostic without inference', async t => {
+    const { db, first, second, ask, submit, snapshot } = await tutorFixture(t);
+    const attempt = await submit(prefix);
+    const { rows: [saved] } = await db.query(`
+      SELECT e.topic_id AS source, t.title AS topic, target.topic_id, target.title
+      FROM attempts a JOIN exercises e USING (exercise_id) JOIN topics t USING (topic_id)
+      JOIN recommendations r USING (attempt_id) JOIN recommendation_rules rr USING (recommendation_rule_id)
+      JOIN topics target ON target.topic_id = rr.recommended_topic_id WHERE a.attempt_id = $1`, [attempt.attempt_id]);
+    assert.equal(saved.title, title);
+    assert.equal(saved.topic_id, attempt.recommendation.topic_id);
+    const recommendation = { topic_id: saved.topic_id, title };
+    const expected = { text: 'Your latest attempt was incorrect. Review ' + title + ', then retry the exercise.',
+      usage: null, recommendation };
+    const before = await snapshot();
+    assert.deepEqual(await ask(first, saved.source), expected);
+    assert.deepEqual(await ask(first, saved.source), expected);
+    assert.deepEqual(await ask(second, saved.source), emptyNext);
+    assert.deepEqual(await ask(first, saved.topic_id), emptyNext);
+    const hint = await ask(first, saved.source, 'hint', 'inspect fixture');
+    assert.deepEqual(hint.recommendation, recommendation);
+    assert.deepEqual(JSON.parse(hint.text), { calls: 1, input: JSON.stringify({
+      message: 'inspect fixture', progress: { course, topic: saved.topic, recentResults: [false] },
+    }) });
+    assert.deepEqual(await ask(first, saved.source, 'hint'), {
+      recommendation, usage: { input_tokens: 2, output_tokens: 1, total_tokens: 3 },
+      text: 'Try explaining your reasoning one step at a time. Which step is unclear?',
+    });
+    assert.deepEqual(await snapshot(), before);
+    const latest = await submit(prefix);
+    // Simulate historical data without a saved target for this incorrect attempt.
+    await db.query('DELETE FROM recommendations WHERE attempt_id=$1', [latest.attempt_id]);
+    assert.deepEqual(await ask(first, saved.source), {
+      text: 'No next topic was recorded for this attempt. Review the current topic and try again.',
+      usage: null, recommendation: null,
+    });
+    await submit(prefix, true);
+    assert.deepEqual(await ask(first, saved.source), correctedNext);
+    const probe = await ask(first, saved.source, 'hint', 'inspect fixture');
+    assert.equal(probe.recommendation, null);
+    assert.deepEqual(JSON.parse(probe.text), { calls: 3, input: JSON.stringify({
+      message: 'inspect fixture', progress: { course, topic: saved.topic, recentResults: [true, false, false] },
+    }) });
+  });
+}
+
+test('Assistant orders five results by timestamp and ID and drops older mistakes', async t => {
+  const { db, first, ask, submit, snapshot } = await tutorFixture(t);
+  const ids = [];
+  for (const correct of [false, true, true, false, true, false, true]) {
+    ids.push((await submit('python', correct)).attempt_id);
+  }
+  await db.query(`UPDATE attempts SET submitted_at = CASE WHEN attempt_id=$1
+    THEN '2000-02-01'::timestamptz ELSE '2000-01-01'::timestamptz END`, [ids[3]]);
+  const { rows: [topic] } = await db.query(`SELECT t.topic_id, t.title, e.prompt FROM attempts
+    JOIN exercises e USING (exercise_id) JOIN topics t USING (topic_id) WHERE attempt_id=$1`, [ids[0]]);
+  const inspect = async (scenario, evidence, calls) => {
+    const result = await ask(first, topic.topic_id, scenario, 'inspect fixture');
+    assert.deepEqual(JSON.parse(result.text), { calls, input: JSON.stringify({
+      message: 'inspect fixture', progress: { course: 'PYTHON', topic: topic.title, ...evidence },
+    }) });
+  };
+  const before = await snapshot();
+  await inspect('hint', { recentResults: [false, true, false, true, true] }, 1);
+  await inspect('mistake', { mistake: topic.prompt }, 2);
+  assert.deepEqual(await snapshot(), before);
+  for (let i = 0; i < 5; i++) await submit('python', true);
+  await inspect('hint', { recentResults: [true, true, true, true, true] }, 3);
+  await inspect('mistake', { mistake: null }, 4);
+  assert.deepEqual(await ask(first, topic.topic_id), correctedNext);
+});

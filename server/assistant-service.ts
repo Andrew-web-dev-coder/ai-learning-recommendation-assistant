@@ -19,12 +19,30 @@ export interface LlmProvider {
   generate(request: AssistantRequest): Promise<AssistantOutcome>;
 }
 
+export type Recommendation = { topic_id: string; title: string };
+
 export interface Progress {
   course: 'PYTHON' | 'LITHUANIAN';
   topic: string;
-  attempts: { correct: boolean; exercise: string; review: string | null }[];
+  attempts: { correct: boolean; exercise: string; review: Recommendation | null }[];
 }
 export type ContextReader = (learnerId: string, topicId: string) => Promise<Progress | null>;
+
+// The next-topic template uses only the newest diagnostic, even if an older one has a target.
+function explainNext(latest: Progress['attempts'][number] | undefined, target: Recommendation | null) {
+  if (target) return `Your latest attempt was incorrect. Review ${target.title}, then retry the exercise.`;
+  if (!latest) return 'No recommendation yet. Try a diagnostic exercise on this topic first.';
+  if (latest.correct) return 'Your latest attempt was correct. No next topic is recorded. Try another practice exercise.';
+  return 'No next topic was recorded for this attempt. Review the current topic and try again.';
+}
+
+// Conservative display safeguard only. Authority never depends on recognizing prose.
+function conflictsWithTutoring(response: AssistantResponse) {
+  const assessmentClaim = /\b(?:your (?:grade|score|mastery)|you (?:have )?mastered|you (?:scored|earned))\b|\d\s*%(?!\s*\d)/iu;
+  const topicClaim = /\b(?:recommend(?:ed|ation)?|next topic|study next|move on to)\b/iu;
+  return Object.keys(response).some(key => key !== 'text' && key !== 'usage') ||
+    assessmentClaim.test(response.text) || topicClaim.test(response.text);
+}
 
 export function createAssistant(provider: LlmProvider | 'assistant_disabled' | 'assistant_unconfigured',
   read?: ContextReader) {
@@ -42,7 +60,20 @@ export function createAssistant(provider: LlmProvider | 'assistant_disabled' | '
     try {
       const progress = id && learnerId && read ? await read(learnerId, id) : null;
       if (id && !progress) return invalid;
-      return await provider.generate(tutorRequest(scenario, message.trim(), progress));
+      const latest = progress?.attempts[0];
+      const recommendation = latest?.correct === false ? latest.review : null;
+      if (scenario === 'next') {
+        return { kind: 'ok', response: {
+          text: explainNext(latest, recommendation), usage: null, recommendation,
+        } } as const;
+      }
+      const result = await provider.generate(tutorRequest(scenario, message.trim(), progress));
+      if (result.kind !== 'ok') return result;
+      const text = conflictsWithTutoring(result.response)
+        ? 'Try explaining your reasoning one step at a time. Which step is unclear?'
+        : result.response.text;
+      const response = { text, usage: result.response.usage };
+      return { kind: 'ok', response: progress ? { ...response, recommendation } : response } as const;
     } catch {
       return { kind: 'assistant_failed' } as const;
     }
