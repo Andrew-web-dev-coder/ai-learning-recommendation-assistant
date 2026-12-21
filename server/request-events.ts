@@ -36,6 +36,7 @@ const apiRoutes = [
   ['GET', routes.topics],
   ['GET', routes.exercises],
   ['POST', routes.assistant],
+  ['PATCH', routes.assistant],
   ['POST', routes.attempts],
   ['PATCH', routes.decision],
   ['GET', routes.login],

@@ -1,3 +1,4 @@
+import { Tutor } from '../features/learning/Tutor'
 import { Link, useParams } from 'react-router'
 import {
   useGetCoursesQuery,
@@ -35,6 +36,10 @@ function Course({ courseId }: { courseId: string }) {
     <section className="panel">
       <h1>{course?.title ?? 'Course'}</h1>
       {!course && catalog.currentData && !error && <ErrorMessage message="Course not found." />}
+      {!error &&
+        course &&
+        ['PYTHON', 'LITHUANIAN'].includes(course.course_code) &&
+        !!topics.currentData?.topics.length && <Tutor topics={topics.currentData.topics} />}
       {topics.currentData && (
         <div className="course-section">
           <h2>Topics</h2>

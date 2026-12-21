@@ -1,3 +1,4 @@
+import { forget } from './conversations.ts';
 import { readContext } from './assistant-context.ts';
 
 import { createAssistant } from './assistant-service.ts';
@@ -30,8 +31,24 @@ const host = configureHosting(app);
 await configureAccess(app);
 app.use(express.json({ limit: '64kb', inflate: false }));
 
+const uuid = /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/;
+
+app.patch(routes.assistant, (req, res) => {
+  const id = req.get('X-Conversation');
+  if (!id || !uuid.test(id)) return sendHttpError(res, 'invalid_message');
+  forget(req.session.assessor!.marker, id);
+  res.sendStatus(204);
+});
+
 app.post(routes.assistant, async (req, res) => {
-  const result = await assistant(req.body, res.locals.learnerId);
+  const id = req.get('X-Conversation');
+  const { marker, expires } = req.session.assessor!;
+  const learner = res.locals.learnerId;
+  if (id !== undefined && req.get('X-Session-Marker') !== marker) {
+    return sendHttpError(res, 'sign_in_required');
+  }
+  if (id !== undefined && !uuid.test(id)) return sendHttpError(res, 'invalid_message');
+  const result = await assistant(req.body, learner, id ? { id, owner: marker, expires } : undefined);
   if (result.kind === 'ok') res.json(result.response);
   else sendHttpError(res, result.kind);
 });

@@ -130,6 +130,8 @@ test('keyboard can skip the header, open a course and recover from invalid input
   await page.keyboard.press('Tab')
   await expect(page.getByRole('link', { name: 'Back to courses' })).toBeFocused()
   await page.keyboard.press('Tab')
+  await expect(page.getByText('Ask the learning assistant')).toBeFocused()
+  await page.keyboard.press('Tab')
   await expect(page.getByRole('link', { name: `Exercise ${app.tracks.PYTHON.exerciseId}` })).toBeFocused()
   await page.keyboard.press('Enter')
   await expect(main).toBeFocused()

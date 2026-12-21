@@ -1,3 +1,4 @@
+import { forget } from './conversations.ts';
 import type { Express, Request } from 'express';
 import session from 'express-session';
 import createMemoryStore from 'memorystore';
@@ -11,7 +12,7 @@ import { isLoopbackHttp, permitsRequestOrigin, usesLoopbackDevelopment } from '.
 declare module 'express-session' {
   interface SessionData {
     login?: { verifier: string; state: string; nonce: string; expires: number };
-    assessor?: { subject: string; expires: number };
+    assessor?: { subject: string; marker: string; expires: number };
   }
 }
 
@@ -196,11 +197,12 @@ export async function configureAccess(app: Express) {
       return;
     }
     await rotateSession(req);
-    req.session.assessor = { subject, expires };
+    req.session.assessor = { subject, expires, marker: crypto.randomUUID() };
     res.redirect(303, '/courses');
   });
 
   app.post(routes.logout, async (req, res) => {
+    forget(req.session.assessor?.marker ?? '');
     await new Promise<void>((resolve, reject) => {
       req.session.destroy(error => error ? reject(error) : resolve());
     });
@@ -219,5 +221,8 @@ export async function configureAccess(app: Express) {
     next();
   });
 
-  app.get(routes.session, (_req, res) => res.json({ status: 'ok' }));
+  app.get(routes.session, (req, res) => res
+    .set('X-Session-Marker', req.session.assessor!.marker)
+    .set('X-Session-Remaining-Ms', String(Math.max(0, req.session.assessor!.expires - Date.now())))
+    .json({ status: 'ok' }));
 }

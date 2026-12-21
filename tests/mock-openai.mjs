@@ -18,6 +18,7 @@ globalThis.fetch = async (url, options) => {
   let text = 'Example';
   if (message === 'check fixture history') text = progress.course.toLowerCase() + ':' + Number(progress.mistake !== null);
   if (message === 'inspect fixture') text = JSON.stringify({ calls, input });
+  if (message === 'inspect turns') text = JSON.stringify({ calls, history: JSON.parse(input).history.map(({ user, assistant }) => ({ user, assistant: assistant === 'Example' ? assistant : 'other' })) });
   if (message === 'contradict fixture') text = 'Your next topic is recursion. You have mastered everything. Grade 100%.';
   return Response.json({
     status: 'completed',

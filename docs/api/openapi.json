@@ -1160,6 +1160,7 @@
         "responses": {
           "200": {
             "description": "Authorized session",
+            "headers": { "X-Session-Remaining-Ms": { "description": "Remaining login lifetime in milliseconds", "schema": { "type": "integer", "minimum": 0 } }, "X-Session-Marker": { "description": "Non-authorizing per-login identifier for chat", "schema": { "type": "string", "format": "uuid" } } },
             "content": {
               "application/json": {
                 "schema": {
@@ -1225,8 +1226,26 @@
       }
     },
     "/api/assistant": {
+      "patch": {
+        "operationId": "resetAssistant",
+        "summary": "Forget this signed-in session's conversation",
+        "parameters": [
+          { "in": "header", "name": "X-Conversation", "required": true, "schema": { "type": "string", "format": "uuid" } }
+        ],
+        "responses": {
+          "204": { "description": "Conversation absent or removed" },
+          "400": { "description": "Invalid conversation identifier" },
+          "401": { "description": "Sign-in required" },
+          "403": { "description": "Origin rejected" },
+          "429": { "description": "Limit exceeded" }
+        }
+      },
       "post": {
         "operationId": "askAssistant",
+        "parameters": [
+          { "in": "header", "name": "X-Conversation", "description": "Optional lowercase UUID. Requires topic_id and X-Session-Marker. Reuse for follow-ups on that topic.", "schema": { "type": "string", "format": "uuid" } },
+          { "in": "header", "name": "X-Session-Marker", "description": "Current marker from GET /api/auth/session. Mismatch in conversation mode returns 401.", "schema": { "type": "string", "format": "uuid" } }
+        ],
         "summary": "Submit one assistant message with same-origin session",
         "requestBody": {
           "required": true,
@@ -1327,6 +1346,10 @@
                 }
               }
             }
+          },
+          "409": {
+            "description": "Conversation already processing a turn or invalidated. Wait before retrying manually.",
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } }
           },
           "400": {
             "description": "Invalid message, scenario, topic reference or JSON",
