@@ -222,3 +222,125 @@ test('conflict requires manual retry and a full log retains stable entries', asy
   await expect(log.locator('div').first()).toHaveAttribute('data-original', 'true');
   await expect(log).not.toContainText('Clue 2');
 });
+
+async function signInAsSecond(page) {
+  await page.getByRole('link', { name: 'Sign in' }).click();
+  await page.locator('input[name=login]').fill('second-assessor');
+  await page.locator('input[name=password]').fill('synthetic');
+  await page.locator('form button[type=submit]').click();
+  await page.getByRole('button', { name: 'Continue', exact: true }).click();
+  await expect(page.getByRole('link', { name: 'Introduction to Python' })).toBeVisible();
+}
+
+async function assertRetired(page) {
+  expect(await page.locator('textarea,[role=log],.app').count()).toBe(0);
+  expect(await page.locator('body').innerText()).not.toContain('Previous reply');
+}
+
+for (const sibling of [false, true]) {
+  test(`controlled ${sibling ? 'cross-tab' : 'same-tab'} switch retires views before logout and second login`, async ({ page, context, app }) => {
+    await populate(page, app);
+    const actor = sibling ? await context.newPage() : page;
+    if (sibling) await populate(actor, app);
+    const previous = (await page.request.get('/api/auth/session')).headers()['x-session-marker'];
+    const gate = Promise.withResolvers();
+    const arrived = Promise.withResolvers();
+    await actor.route('**/api/auth/logout', async route => {
+      arrived.resolve();
+      await gate.promise;
+      await route.continue();
+    });
+    const button = actor.getByRole('button', { name: 'Sign out' });
+    // Inspect the initiating document in the click task itself.
+    expect(await button.evaluate(el => {
+      el.click();
+      return document.querySelector('textarea,[role=log],.app') === null;
+    })).toBe(true);
+    try {
+      await arrived.promise;
+      await assertRetired(page);
+      await assertRetired(actor);
+      await actor.waitForTimeout(500);
+      await assertRetired(page);
+      await assertRetired(actor);
+    } finally {
+      gate.resolve();
+    }
+    await signInAsSecond(actor);
+    const current = (await actor.request.get('/api/auth/session')).headers()['x-session-marker'];
+    expect(Boolean(current && previous && current !== previous)).toBe(true);
+    if (sibling) await assertRetired(page);
+    await actor.getByRole('link', { name: 'Introduction to Python' }).click();
+    await actor.locator('summary').click();
+    await expect(question(actor)).toHaveValue('');
+    await expect(actor.getByRole('log')).toBeEmpty();
+  });
+}
+
+test('same login preserves draft and conversation ID, then cross-tab logout aborts a pending reply', async ({ app, page, context }) => {
+  const ids = [];
+  page.on('request', request => {
+    if (request.method() === 'POST' && request.url().endsWith('/api/assistant')) {
+      ids.push(request.headers()['x-conversation']);
+    }
+  });
+  await populate(page, app);
+  const peer = await context.newPage();
+  await peer.goto(app.url + '/courses');
+  await expect(peer.getByRole('button', { name: 'Sign out' })).toBeVisible();
+  await expect(question(page)).toHaveValue('Unsent draft');
+  await expect(page.getByRole('log')).toContainText('Previous reply');
+  const gate = Promise.withResolvers();
+  const started = Promise.withResolvers();
+  await page.route('**/api/assistant', async route => {
+    if (route.request().method() !== 'POST') return route.continue();
+    started.resolve();
+    await gate.promise;
+    await route.fulfill({ json: { text: 'Obsolete result', recommendation: null } }).catch(() => {});
+  });
+  await submit(page).click();
+  await started.promise;
+  expect(Boolean(ids[0] && ids.length === 2 && ids[0] === ids[1])).toBe(true);
+  const cancelled = page.waitForEvent('requestfailed', req =>
+    req.method() === 'POST' && req.url().endsWith('/api/assistant'));
+  await peer.getByRole('button', { name: 'Sign out' }).click();
+  await peer.getByRole('link', { name: 'Sign in' }).waitFor();
+  await assertRetired(page);
+  gate.resolve();
+  await cancelled;
+  await signInAsSecond(peer);
+  await assertRetired(page);
+});
+
+test('replacement UI waits for the last protected view to release its lock', async ({ app, page, context }) => {
+  await populate(page, app);
+  // Simulate an unresponsive participating view independently of message delivery.
+  await page.evaluate(async () => {
+    const { held } = await navigator.locks.query();
+    const name = held.find(lock => lock.name.startsWith('assessor-view:')).name;
+    await new Promise(resolve => {
+      navigator.locks.request(name, { mode: 'shared' }, () => new Promise(release => {
+        window.releaseTestView = release;
+        resolve();
+      }));
+    });
+  });
+  await replaceLogin(context, app);
+  const incoming = await context.newPage();
+  await incoming.goto(app.url + '/courses');
+  await page.getByRole('link', { name: 'Sign in' }).waitFor();
+  await incoming.waitForTimeout(500);
+  await assertRetired(page);
+  await assertRetired(incoming);
+  await page.evaluate(() => window.releaseTestView());
+  await expect(incoming.getByRole('link', { name: 'Introduction to Python' })).toBeVisible();
+});
+
+test('unresponsive view blocks admission even after the coordination timeout', async ({ app, page }) => {
+  await page.addInitScript(() => {
+    navigator.locks.request('assessor-view:stalled', () => new Promise(() => {}));
+  });
+  await page.goto(app.url + '/courses');
+  await expect(page.getByRole('alert')).toContainText('Cannot confirm access', { timeout: 9000 });
+  await assertRetired(page);
+});

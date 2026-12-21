@@ -1,10 +1,12 @@
-import { useLayoutEffect, useRef } from 'react'
+import { SessionMarker } from './sessionMarker'
+import { useContext, useLayoutEffect, useRef } from 'react'
 import { NavLink, Outlet, useLocation, useNavigation } from 'react-router'
 import { Loading } from '../shared/Status'
 import { ThemeToggle } from './ThemeToggle'
 import './shell.css'
 
 export function AppShell() {
+  const { logout } = useContext(SessionMarker)
   const navigation = useNavigation()
   const { pathname } = useLocation()
   const previousPath = useRef(pathname)
@@ -43,19 +45,9 @@ export function AppShell() {
               </NavLink>
             </nav>
             <ThemeToggle />
-            <form
-              onSubmit={() => {
-                const channel = new BroadcastChannel('assessor-access')
-                channel.postMessage('logout')
-                channel.close()
-              }}
-              action="/api/auth/logout"
-              method="post"
-            >
-              <button className="secondary-button" type="submit">
-                Sign out
-              </button>
-            </form>
+            <button type="button" className="secondary-button" onClick={logout}>
+              Sign out
+            </button>
           </div>
         </div>
       </header>
