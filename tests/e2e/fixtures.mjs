@@ -17,11 +17,12 @@ export const test = base.extend({
     }]);
     await use(context);
   },
-  app: async ({}, use) => {
+  idTokenLifetime: [undefined, { option: true }],
+  app: async ({ idTokenLifetime }, use) => {
     const cleanup = [];
     try {
       const { db, origin, appOrigin } = await startContractEnvironment(
-        { after: fn => cleanup.push(fn) }, { serveFrontend: true },
+        { after: fn => cleanup.push(fn) }, { serveFrontend: true, idTokenLifetime },
       );
       const { rows } = await db.query(
         'SELECT course_code, course_id, exercise_id FROM courses JOIN topics USING (course_id) JOIN exercises USING (topic_id) WHERE exercises.is_active',

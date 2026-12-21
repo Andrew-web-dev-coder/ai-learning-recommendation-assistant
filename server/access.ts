@@ -221,5 +221,8 @@ export async function configureAccess(app: Express) {
     next();
   });
 
-  app.get(routes.session, (req, res) => res.set('X-Session-Marker', req.session.assessor!.marker).json({ status: 'ok' }));
+  app.get(routes.session, (req, res) => res
+    .set('X-Session-Marker', req.session.assessor!.marker)
+    .set('X-Session-Remaining-Ms', String(Math.max(0, req.session.assessor!.expires - Date.now())))
+    .json({ status: 'ok' }));
 }

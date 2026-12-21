@@ -1,50 +1,100 @@
-import { SessionMarker } from './sessionMarker'
 import { useEffect, useState, type ReactNode } from 'react'
+import { SessionMarker } from './sessionMarker'
+
+type Login = { marker: string; validate: () => Promise<boolean> }
 
 export function AssessorAccess({ children }: { children: ReactNode }) {
-  const [marker, setMarker] = useState('')
-  const [status, setStatus] = useState<'loading' | 'signed-in' | 'signed-out' | 'error'>('loading')
+  const [status, setStatus] = useState<'loading' | 'signed-out' | 'error' | Login>('loading')
+  const [checking, setChecking] = useState(true)
 
   useEffect(() => {
-    const controller = new AbortController()
-    let initial: string | undefined
-    const check = () =>
-      fetch('/api/auth/session', { signal: controller.signal })
-        .then((response) => {
-          if (controller.signal.aborted) return
-          const current = response.headers.get('X-Session-Marker') ?? ''
-          if (initial !== undefined && current !== initial) {
-            window.location.reload()
-            return
-          }
-          initial = current
-          setMarker(current)
-          setStatus(response.ok ? 'signed-in' : response.status === 401 ? 'signed-out' : 'error')
-        })
-        .catch(() => {
-          if (!controller.signal.aborted) setStatus('error')
-        })
-    void check()
-    const refresh = () => {
-      if (initial && !document.hidden) void check()
-    }
-    document.addEventListener('visibilitychange', refresh)
     const channel = new BroadcastChannel('assessor-access')
-    channel.onmessage = () => setStatus('signed-out')
-    const checkRestoredPage = (event: PageTransitionEvent) => {
-      if (event.persisted) window.location.reload()
-    }
-    window.addEventListener('pageshow', checkRestoredPage)
-    return () => {
+    let marker = ''
+    let closed = false
+    let expiry: number | undefined
+    let request: AbortController | undefined
+    let latest: Promise<boolean>
+
+    function close() {
+      closed = true
+      request?.abort()
+      window.clearTimeout(expiry)
       channel.close()
-      document.removeEventListener('visibilitychange', refresh)
-      controller.abort()
-      window.removeEventListener('pageshow', checkRestoredPage)
+    }
+
+    function invalidate(reason: 'signed-out' | 'error', reload = false) {
+      close()
+      setStatus(reason)
+      // A replacement login must also discard cached diagnostic and catalog state.
+      if (reload) window.location.reload()
+      return false
+    }
+
+    async function check(controller: AbortController) {
+      const started = performance.now()
+      try {
+        const response = await fetch('/api/auth/session', {
+          cache: 'no-store',
+          signal: AbortSignal.any([controller.signal, AbortSignal.timeout(4000)]),
+        })
+        if (closed) return false
+        if (controller.signal.aborted) return latest
+        if (!response.ok) return invalidate(response.status === 401 ? 'signed-out' : 'error')
+        const current = response.headers.get('X-Session-Marker')
+        const remaining =
+          Number(response.headers.get('X-Session-Remaining-Ms')) - (performance.now() - started)
+        if (!current || !Number.isFinite(remaining) || remaining <= 0) return invalidate('signed-out')
+        if (marker && marker !== current) return invalidate('signed-out', true)
+        window.clearTimeout(expiry)
+        expiry = window.setTimeout(() => invalidate('signed-out'), remaining)
+        if (!marker) {
+          marker = current
+          setStatus({ marker, validate })
+          channel.postMessage({ marker })
+        }
+        setChecking(document.hidden)
+        return true
+      } catch {
+        if (closed) return false
+        if (controller.signal.aborted) return latest
+        return invalidate('error')
+      }
+    }
+
+    function validate(): Promise<boolean> {
+      if (closed) return Promise.resolve(false)
+      setChecking(true)
+      request?.abort()
+      request = new AbortController()
+      latest = check(request)
+      return latest
+    }
+
+    function resume() {
+      if (document.hidden) setChecking(true)
+      else if (marker) void validate()
+    }
+    channel.onmessage = ({ data }) => {
+      if (data === 'logout') invalidate('signed-out')
+      else if (data?.marker !== marker) void validate()
+    }
+    const restore = (event: PageTransitionEvent) => {
+      if (event.persisted) invalidate('signed-out', true)
+    }
+    void validate()
+    document.addEventListener('visibilitychange', resume)
+    window.addEventListener('focus', resume)
+    window.addEventListener('pageshow', restore)
+    return () => {
+      close()
+      document.removeEventListener('visibilitychange', resume)
+      window.removeEventListener('focus', resume)
+      window.removeEventListener('pageshow', restore)
     }
   }, [])
 
-  if (status === 'signed-in')
-    return <SessionMarker.Provider value={marker}>{children}</SessionMarker.Provider>
+  if (typeof status === 'object')
+    return <SessionMarker.Provider value={{ ...status, checking }}>{children}</SessionMarker.Provider>
 
   return (
     <main>

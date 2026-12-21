@@ -1,4 +1,4 @@
-import type { conversation } from './conversations.ts';
+import { beginTurn, type Session } from './conversations.ts';
 import { tutorRequest } from './assistant-prompt.ts';
 
 export interface AssistantRequest {
@@ -47,7 +47,7 @@ function conflictsWithTutoring(response: AssistantResponse) {
 
 export function createAssistant(provider: LlmProvider | 'assistant_disabled' | 'assistant_unconfigured',
   read?: ContextReader) {
-  return async (body: unknown, learnerId?: string, chat?: NonNullable<ReturnType<typeof conversation>>) => {
+  return async (body: unknown, learnerId?: string, session?: Session) => {
     const invalid = { kind: 'invalid_message' } as const;
     if (!body || typeof body !== 'object' || Array.isArray(body) ||
         Object.keys(body).some(key => !['message', 'scenario', 'topic_id'].includes(key))) return invalid;
@@ -58,14 +58,19 @@ export function createAssistant(provider: LlmProvider | 'assistant_disabled' | '
         (id !== undefined && (typeof id !== 'string' || !/^[1-9]\d{0,18}$/.test(id) ||
           BigInt(id) > 9223372036854775807n || !learnerId || !read))) return invalid;
     if (typeof provider === 'string') return { kind: provider };
+    if (session && (!id || !learnerId)) return invalid;
+    const chat = session && learnerId && typeof id === 'string' ? beginTurn(session, learnerId, id) : undefined;
+    if (typeof chat === 'string') return { kind: chat } as const;
+    const conflict = { kind: 'conversation_conflict' } as const;
     try {
       const progress = id && learnerId && read ? await read(learnerId, id) : null;
       if (id && !progress) return invalid;
+      if (chat && !chat.active()) return conflict;
       const latest = progress?.attempts[0];
       const recommendation = latest?.correct === false ? latest.review : null;
       if (scenario === 'next') {
         const text = explainNext(latest, recommendation);
-        chat?.append(message.trim(), text);
+        if (chat && !chat.append(message.trim(), text)) return conflict;
         return { kind: 'ok', response: {
           text, usage: null, recommendation,
         } } as const;
@@ -75,11 +80,13 @@ export function createAssistant(provider: LlmProvider | 'assistant_disabled' | '
       const text = conflictsWithTutoring(result.response)
         ? 'Try explaining your reasoning one step at a time. Which step is unclear?'
         : result.response.text;
-      chat?.append(message.trim(), text);
+      if (chat && !chat.append(message.trim(), text)) return conflict;
       const response = { text, usage: result.response.usage };
       return { kind: 'ok', response: progress ? { ...response, recommendation } : response } as const;
     } catch {
       return { kind: 'assistant_failed' } as const;
+    } finally {
+      chat?.release();
     }
   };
 }

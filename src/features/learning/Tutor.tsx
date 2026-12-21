@@ -1,10 +1,10 @@
-import { useContext, useEffect, useRef, useState, type FormEvent } from 'react'
+import { useContext, useEffect, useLayoutEffect, useRef, useState, type FormEvent } from 'react'
 import { SessionMarker } from '../../app/sessionMarker'
 import { Button } from '../../shared/Button'
 import { isPathId } from '../../shared/ids'
 
 type Topic = { topic_id: string; title: string }
-type Turn = { question: string; reply: string; scenario: string }
+type Turn = { id: number; question: string; reply: string; scenario: string }
 
 export function Tutor({ topics }: { topics: Topic[] }) {
   const [selected, select] = useState(topics[0].topic_id)
@@ -32,7 +32,33 @@ export function Tutor({ topics }: { topics: Topic[] }) {
 }
 
 function Conversation({ topic }: { topic: Topic }) {
-  const marker = useContext(SessionMarker)
+  const { marker, validate, checking } = useContext(SessionMarker)
+  const form = useRef<HTMLFormElement>(null)
+  // Remove protected controls from keyboard and assistive access during checks.
+  useLayoutEffect(() => {
+    const element = form.current
+    if (!element || !checking) return
+    const focused = document.activeElement
+    element.inert = true
+    return () => {
+      element.inert = false
+      if (
+        document.activeElement === document.body &&
+        focused instanceof HTMLElement &&
+        element.contains(focused)
+      ) {
+        focused.focus({ preventScroll: true })
+      }
+    }
+  }, [checking])
+  const sequence = useRef(0)
+  useEffect(() => {
+    // HttpOnly cookie replacement does not necessarily trigger a browser event.
+    const poll = window.setInterval(() => {
+      if (!document.hidden) void validate()
+    }, 5000)
+    return () => window.clearInterval(poll)
+  }, [validate])
   const id = useRef('')
   const expiry = useRef<number | undefined>(undefined)
   const active = useRef<AbortController | null>(null)
@@ -60,7 +86,7 @@ function Conversation({ topic }: { topic: Topic }) {
     }
   }
 
-  useEffect(() => discard, [])
+  useLayoutEffect(() => discard, [])
   useEffect(() => {
     if (log.current) log.current.scrollTop = log.current.scrollHeight
   }, [turns])
@@ -120,6 +146,12 @@ function Conversation({ topic }: { topic: Topic }) {
       }
       const data = await response.json().catch(() => null)
       if (controller.signal.aborted) return
+      if (!(await validate()) || controller.signal.aborted) return
+      if (response.status === 409) {
+        setRetry(true)
+        setError('Conversation busy or reset. Wait for the previous request before retrying.')
+        return
+      }
       if (!response.ok) {
         if (
           response.status === 503 &&
@@ -144,10 +176,13 @@ function Conversation({ topic }: { topic: Topic }) {
         setError('The assistant returned an unreadable reply.')
         return
       }
+      const turnId = ++sequence.current
       const next = data.recommendation
       if (typeof next?.topic_id === 'string' && isPathId(next.topic_id) && typeof next.title === 'string')
         setTarget(next)
-      setTurns((previous) => [...previous, { question: draft.trim(), reply: data.text, scenario }].slice(-5))
+      setTurns((previous) =>
+        [...previous, { id: turnId, question: draft.trim(), reply: data.text, scenario }].slice(-5),
+      )
       setDraft('')
     } catch {
       if (!controller.signal.aborted) {
@@ -163,7 +198,7 @@ function Conversation({ topic }: { topic: Topic }) {
   }
 
   return (
-    <form onSubmit={send}>
+    <form ref={form} onSubmit={send}>
       <label>
         What do you need?
         <select
@@ -181,8 +216,8 @@ function Conversation({ topic }: { topic: Topic }) {
         </select>
       </label>
       <div role="log" aria-label="Recent conversation" ref={log} tabIndex={turns.length ? 0 : undefined}>
-        {turns.map((turn, index) => (
-          <div key={index}>
+        {turns.map((turn) => (
+          <div key={turn.id}>
             <p>
               <strong>You · {turn.scenario}</strong>
               {turn.question}

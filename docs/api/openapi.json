@@ -1160,7 +1160,7 @@
         "responses": {
           "200": {
             "description": "Authorized session",
-            "headers": { "X-Session-Marker": { "description": "Non-authorizing per-login identifier for chat", "schema": { "type": "string", "format": "uuid" } } },
+            "headers": { "X-Session-Remaining-Ms": { "description": "Remaining login lifetime in milliseconds", "schema": { "type": "integer", "minimum": 0 } }, "X-Session-Marker": { "description": "Non-authorizing per-login identifier for chat", "schema": { "type": "string", "format": "uuid" } } },
             "content": {
               "application/json": {
                 "schema": {
@@ -1346,6 +1346,10 @@
                 }
               }
             }
+          },
+          "409": {
+            "description": "Conversation already processing a turn or invalidated. Wait before retrying manually.",
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } }
           },
           "400": {
             "description": "Invalid message, scenario, topic reference or JSON",

@@ -1,4 +1,4 @@
-import { conversation, forget } from './conversations.ts';
+import { forget } from './conversations.ts';
 import { readContext } from './assistant-context.ts';
 
 import { createAssistant } from './assistant-service.ts';
@@ -44,14 +44,11 @@ app.post(routes.assistant, async (req, res) => {
   const id = req.get('X-Conversation');
   const { marker, expires } = req.session.assessor!;
   const learner = res.locals.learnerId;
-  const topic = req.body?.topic_id;
   if (id !== undefined && req.get('X-Session-Marker') !== marker) {
     return sendHttpError(res, 'sign_in_required');
   }
-  const chat = id && uuid.test(id) && typeof topic === 'string' && /^[1-9]\d{0,18}$/.test(topic)
-    ? conversation(id, marker, learner, topic, expires) : undefined;
-  if (id !== undefined && !chat) return sendHttpError(res, 'invalid_message');
-  const result = await assistant(req.body, learner, chat ?? undefined);
+  if (id !== undefined && !uuid.test(id)) return sendHttpError(res, 'invalid_message');
+  const result = await assistant(req.body, learner, id ? { id, owner: marker, expires } : undefined);
   if (result.kind === 'ok') res.json(result.response);
   else sendHttpError(res, result.kind);
 });

@@ -913,3 +913,39 @@ test('Conversation follows authenticated topic, forgets on reset and never calls
   assert.deepEqual((await inspect()).history, []);
   assert.equal((await db.query('SELECT * FROM attempts')).rowCount, 0);
 });
+
+test('Conversation conflicts before catalog lookup completes, then reset rejects the old turn', async t => {
+  const { origin, db } = await startContractEnvironment(t, { mockAssistant: true });
+  const { cookie } = await signIn(origin);
+  const auth = await fetch(origin + '/api/auth/session', { headers: { Cookie: cookie } });
+  assert.ok(Number(auth.headers.get('X-Session-Remaining-Ms')) > 0);
+  const headers = { Cookie: cookie, Origin: origin, 'Content-Type': 'application/json',
+    'X-Conversation': crypto.randomUUID(), 'X-Session-Marker': auth.headers.get('X-Session-Marker') };
+  const { rows: [topic] } = await db.query('SELECT topic_id FROM topics ORDER BY topic_id LIMIT 1');
+  const url = origin + '/api/assistant';
+  const send = message => fetch(url, { method: 'POST', headers,
+    body: JSON.stringify({ ...topic, message }), signal: AbortSignal.timeout(6000) });
+
+  // Block only the disposable catalog. Wait for A's read instead of guessing its timing.
+  await db.query('BEGIN');
+  let first;
+  try {
+    await db.query('LOCK TABLE topics IN ACCESS EXCLUSIVE MODE');
+    first = send('A');
+    for (let i = 0; ; i++) {
+      const locks = await db.query("SELECT 1 FROM pg_locks WHERE relation='topics'::regclass AND database=(SELECT oid FROM pg_database WHERE datname=current_database()) AND NOT granted");
+      if (locks.rowCount) break;
+      assert.ok(i < 100);
+      await delay(20);
+    }
+    const second = await send('B');
+    assert.equal(second.status, 409);
+    validateResponse(spec.paths['/api/assistant'].post, 409, 'application/json', await second.json());
+    assert.equal((await fetch(url, { method: 'PATCH', headers })).status, 204);
+  } finally {
+    await db.query('ROLLBACK');
+  }
+  assert.equal((await first).status, 409);
+  const result = await (await send('inspect turns')).json();
+  assert.deepEqual(JSON.parse(result.text), { calls: 1, history: [] });
+});
