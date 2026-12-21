@@ -1230,21 +1230,22 @@
         "operationId": "resetAssistant",
         "summary": "Forget this signed-in session's conversation",
         "parameters": [
-          { "in": "header", "name": "X-Conversation", "required": true, "schema": { "type": "string", "format": "uuid" } }
+          { "in": "header", "name": "X-Conversation", "required": true, "schema": { "type": "string", "format": "uuid" } },
+          { "in": "header", "name": "X-Session-Marker", "description": "Supply the current login marker. Omission supported for legacy resets. No request body.", "schema": { "type": "string", "format": "uuid" } }
         ],
         "responses": {
           "204": { "description": "Conversation absent or removed" },
-          "400": { "description": "Invalid conversation identifier" },
-          "401": { "description": "Sign-in required" },
+          "400": { "description": "Invalid or foreign conversation, or nonempty request body" },
+          "401": { "description": "Sign-in required or stale session marker" },
           "403": { "description": "Origin rejected" },
-          "429": { "description": "Limit exceeded" }
+          "429": { "description": "Limit exceeded", "headers": { "Retry-After": { "schema": { "type": "integer", "minimum": 0 } } } }
         }
       },
       "post": {
         "operationId": "askAssistant",
         "parameters": [
           { "in": "header", "name": "X-Conversation", "description": "Optional lowercase UUID. Requires topic_id and X-Session-Marker. Reuse for follow-ups on that topic.", "schema": { "type": "string", "format": "uuid" } },
-          { "in": "header", "name": "X-Session-Marker", "description": "Current marker from GET /api/auth/session. Mismatch in conversation mode returns 401.", "schema": { "type": "string", "format": "uuid" } }
+          { "in": "header", "name": "X-Session-Marker", "description": "Current marker from GET /api/auth/session. Required with X-Conversation. Any mismatch returns 401.", "schema": { "type": "string", "format": "uuid" } }
         ],
         "summary": "Submit one assistant message with same-origin session",
         "requestBody": {
@@ -1362,7 +1363,7 @@
             }
           },
           "401": {
-            "description": "Sign-in required",
+            "description": "Sign-in required or stale session marker",
             "content": {
               "application/json": {
                 "schema": {
@@ -1401,8 +1402,13 @@
               }
             }
           },
+          "422": {
+            "description": "Unsafe question. Rephrase without private data or unsafe instructions.",
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } }
+          },
           "429": {
             "description": "Application rate limit",
+            "headers": { "Retry-After": { "description": "Seconds until the local window resets", "schema": { "type": "integer", "minimum": 0 } } },
             "content": {
               "application/json": {
                 "schema": {
@@ -1422,7 +1428,7 @@
             }
           },
           "502": {
-            "description": "Provider failure or unusable output",
+            "description": "Provider failure, refused, unsafe or unusable output",
             "content": {
               "application/json": {
                 "schema": {
@@ -1432,7 +1438,8 @@
             }
           },
           "503": {
-            "description": "Disabled, unconfigured or provider busy",
+            "description": "Disabled, unconfigured, provider throttled or concurrency exhausted",
+            "headers": { "Retry-After": { "description": "Seconds to wait when busy", "schema": { "type": "integer", "minimum": 1 } } },
             "content": {
               "application/json": {
                 "schema": {

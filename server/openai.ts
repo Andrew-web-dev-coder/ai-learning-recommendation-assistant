@@ -1,3 +1,5 @@
+import { setTimeout as delay } from 'node:timers/promises';
+import { untilAborted } from './abort.ts';
 import type { AssistantOutcome, AssistantResponse, LlmProvider } from './assistant-service.ts';
 
 function record(value: unknown): value is Record<string, unknown> {
@@ -24,8 +26,9 @@ function parse(data: unknown, key: string): AssistantOutcome {
   const parts: string[] = [];
   for (const item of data.output) {
     if (!record(item) || typeof item.type !== 'string') return invalid;
-    if (item.type !== 'message') continue;
-    if (item.role !== 'assistant' || item.status !== 'completed' || !Array.isArray(item.content)) return invalid;
+    if (item.type === 'reasoning') continue;
+    if (item.type !== 'message' || !Array.isArray(item.content) || !item.content.length) return invalid;
+    if (item.role !== 'assistant' || item.status !== 'completed') return invalid;
     for (const part of item.content) {
       if (!record(part) || part.type !== 'output_text' || typeof part.text !== 'string') return invalid;
       parts.push(part.text);
@@ -41,6 +44,45 @@ function bounded(raw: string | undefined, fallback: number, min: number, max: nu
   return /^\d+$/.test(raw) && n >= min && n <= max ? n : undefined;
 }
 
+function retryDelay(header: string | null) {
+  if (!header) return;
+  if (/^\d+$/.test(header)) return Number(header) * 1000;
+  // Accept IMF-fixdate only, not the loose numeric dates accepted by Date.parse.
+  if (!/^[A-Z][a-z]{2}, \d{2} [A-Z][a-z]{2} \d{4} \d\d:\d\d:\d\d GMT$/.test(header)) return;
+  const time = Date.parse(header);
+  if (Number.isFinite(time)) return Math.max(0, time - Date.now());
+}
+
+async function readOutput(res: Response, key: string, signal: AbortSignal): Promise<AssistantOutcome> {
+  const invalid = { kind: 'assistant_invalid_response' } as const;
+  if (!res.body) return invalid;
+  const reader = res.body.getReader();
+  const cancel = () => { void reader.cancel().catch(() => {}); };
+  signal.addEventListener('abort', cancel, { once: true });
+  try {
+    const bytes = Buffer.alloc(128 * 1024);
+    let offset = 0;
+    while (true) {
+      signal.throwIfAborted();
+      const { value, done } = await reader.read();
+      if (done) break;
+      if (offset + value.length > bytes.length) {
+        cancel();
+        return invalid;
+      }
+      bytes.set(value, offset);
+      offset += value.length;
+    }
+    try {
+      return parse(JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(bytes.subarray(0, offset))), key);
+    } catch {
+      return invalid;
+    }
+  } finally {
+    signal.removeEventListener('abort', cancel);
+  }
+}
+
 export function openAI(env: NodeJS.ProcessEnv, request = fetch):
     LlmProvider | 'assistant_disabled' | 'assistant_unconfigured' {
   if (env.AI_ASSISTANT_ENABLED !== 'true') return 'assistant_disabled';
@@ -52,24 +94,43 @@ export function openAI(env: NodeJS.ProcessEnv, request = fetch):
       !timeout || !maxTokens) return 'assistant_unconfigured';
 
   return {
-    async generate({ message, instructions }) {
-      const signal = AbortSignal.timeout(timeout);
+    async generate({ message, instructions, signal: parent }) {
+      const timer = new AbortController();
+      const deadline = performance.now() + timeout;
+      const alarm = setTimeout(() => timer.abort(), timeout);
+      const signal = parent ? AbortSignal.any([parent, timer.signal]) : timer.signal;
       try {
-        const res = await request('https://api.openai.com/v1/responses', {
-          method: 'POST', signal, redirect: 'error',
-          headers: { Authorization: 'Bearer ' + key, 'Content-Type': 'application/json' },
-          body: JSON.stringify({ model, instructions, input: message, max_output_tokens: maxTokens, store: false }),
+        return await untilAborted(signal, async (): Promise<AssistantOutcome> => {
+          for (let attempt = 0; ; attempt++) {
+            signal.throwIfAborted();
+            if (performance.now() >= deadline) return { kind: 'assistant_timeout' };
+            const res = await request('https://api.openai.com/v1/responses', {
+              method: 'POST', signal, redirect: 'error',
+              headers: { Authorization: 'Bearer ' + key, 'Content-Type': 'application/json' },
+              // Responses treats a string input as a user message. Never promote it to instructions.
+              body: JSON.stringify({ model, instructions, input: message, max_output_tokens: maxTokens, store: false }),
+            });
+            if (res.ok && !signal.aborted) return readOutput(res, key, signal);
+            void res.body?.cancel().catch(() => {});
+            signal.throwIfAborted();
+            if (res.status === 401 || res.status === 403) return { kind: 'assistant_auth_failed' };
+            // Only explicit throttling is safe to replay. Share one slot and deadline.
+            if (res.status !== 429) return { kind: 'assistant_failed' };
+            const wait = retryDelay(res.headers.get('Retry-After'));
+            if (attempt === 0 && wait !== undefined && wait <= 2000 && performance.now() + wait < deadline) {
+              await delay(wait, undefined, { signal });
+              continue;
+            }
+            if (wait !== undefined && Number.isSafeInteger(wait)) {
+              return { kind: 'assistant_busy', retryAfter: Math.max(1, Math.ceil(wait / 1000)) };
+            }
+            return { kind: 'assistant_busy' };
+          }
         });
-        if (!res.ok) {
-          await res.body?.cancel();
-          if (res.status === 401 || res.status === 403) return { kind: 'assistant_auth_failed' };
-          if (res.status === 429) return { kind: 'assistant_busy' };
-          return { kind: 'assistant_failed' };
-        }
-        return parse(await res.json(), key);
-      } catch (error) {
-        if (signal.aborted) return { kind: 'assistant_timeout' };
-        return { kind: error instanceof SyntaxError ? 'assistant_invalid_response' : 'assistant_failed' };
+      } catch {
+        return { kind: timer.signal.aborted ? 'assistant_timeout' : 'assistant_failed' };
+      } finally {
+        clearTimeout(alarm);
       }
     },
   };

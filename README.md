@@ -28,6 +28,13 @@ React and TypeScript, Express, PostgreSQL and deterministic recommendations supp
 
 The loopback identity provider is included for development and tests. The [security guide](docs/api/SECURITY.md) documents the approved access model and deployment limitations.
 
+## Assistant security evidence
+
+| Criterion | Where implemented | How to verify |
+|---|---|---|
+| Sign-in, learner isolation, quotas and safe logs | [Assistant security controls](docs/api/ASSISTANT.md#security-and-failure-handling-and-32) | Run `npm run test:contract` on disposable PostgreSQL |
+| Prompt boundaries, cancellation and provider failures | `server/assistant-service.ts`, `server/openai.ts` | Run `npm test -- server/assistant-security.test.ts` and the [mock walkthrough](docs/api/ASSISTANT_WINDOWS.md) |
+
 ## Verify the current MVP
 
 Run `npm ci`, `npm test`, `npm run lint` and `npm run build` with Node 24.

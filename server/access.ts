@@ -1,5 +1,7 @@
+import { isIP } from 'node:net';
+import { BoundedStore } from './limit-store.ts';
 import { forget } from './conversations.ts';
-import type { Express, Request } from 'express';
+import type { Express, Request, Response } from 'express';
 import session from 'express-session';
 import createMemoryStore from 'memorystore';
 import { rateLimit } from 'express-rate-limit';
@@ -33,8 +35,9 @@ function configuredUrl(name: string) {
   return url;
 }
 
-function limiter(limit: number, keyGenerator?: (req: Request) => string) {
+function limiter(limit: number, keyGenerator?: (req: Request, res: Response) => string) {
   return rateLimit({
+    store: new BoundedStore(),
     windowMs: 60_000,
     limit,
     standardHeaders: 'draft-8',
@@ -52,7 +55,7 @@ function limiter(limit: number, keyGenerator?: (req: Request) => string) {
 
 function rateLimitSetting(name: string, fallback: number) {
   const value = Number(process.env[name] ?? fallback);
-  if (!Number.isSafeInteger(value) || value < 1) throw new Error(`Invalid ${name}`);
+  if (!Number.isSafeInteger(value) || value < 1 || value >= Number.MAX_SAFE_INTEGER) throw new Error(`Invalid ${name}`);
   return value;
 }
 
@@ -65,7 +68,11 @@ export async function configureAccess(app: Express) {
   const trustedProxy = process.env.TRUSTED_PROXY_IP;
   if (trustedProxy) {
     if (!/^(?:127\.0\.0\.1|::1)$/.test(trustedProxy)) throw new Error('Use a loopback TLS proxy');
-    app.set('trust proxy', trustedProxy);
+    app.set('trust proxy', (peer: string, hop: number) => hop === 0 && peer === trustedProxy);
+    app.use('/api', (req, res, next) => {
+      if (!isIP(req.ip ?? '')) return sendHttpError(res, 'malformed_request');
+      next();
+    });
   }
   // HTTP is enabled on the client only after both configured endpoints are verified as loopback.
   const options: oidc.DiscoveryRequestOptions = {
@@ -218,6 +225,29 @@ export async function configureAccess(app: Express) {
     }
     res.locals.learnerId = learner;
     if (['POST', 'PATCH'].includes(req.method)) return writes(req, res, next);
+    next();
+  });
+
+  // The shared API limits still apply. Keep resets available at the tutor POST limit.
+  app.post(routes.assistant,
+    limiter(rateLimitSetting('AI_IP_LIMIT', 40)),
+    limiter(rateLimitSetting('AI_USER_LIMIT', 12), (_req, res) => res.locals.learnerId));
+
+  app.all(routes.assistant, (req, res, next) => {
+    const { subject, marker, expires } = req.session.assessor!;
+    const supplied = req.get('X-Session-Marker');
+    if ((supplied !== undefined || (req.method === 'POST' && req.get('X-Conversation') !== undefined)) &&
+        supplied !== marker) return sendHttpError(res, 'sign_in_required');
+
+    // Body parsing and catalog reads can overlap logout, expiry or revocation.
+    res.locals.stillAuthorized = async () => {
+      if (await learnerFor(subject) !== res.locals.learnerId) return false;
+      return new Promise<boolean>(resolve => {
+        req.sessionStore.get(req.sessionID, (error, stored) => {
+          resolve(!error && stored?.assessor?.marker === marker && expires > Date.now());
+        });
+      });
+    };
     next();
   });
 

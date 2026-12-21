@@ -1,4 +1,4 @@
-import { useContext, useEffect, useLayoutEffect, useRef, useState, type FormEvent } from 'react'
+import { useCallback, useContext, useEffect, useLayoutEffect, useRef, useState, type FormEvent } from 'react'
 import { SessionMarker } from '../../app/sessionMarker'
 import { Button } from '../../shared/Button'
 import { isPathId } from '../../shared/ids'
@@ -72,21 +72,21 @@ function Conversation({ topic }: { topic: Topic }) {
   const [error, setError] = useState('')
   const [retry, setRetry] = useState(false)
 
-  function discard() {
+  const discard = useCallback(() => {
     window.clearTimeout(expiry.current)
     active.current?.abort()
     active.current = null
     if (id.current) {
       void fetch('/api/assistant', {
         method: 'PATCH',
-        headers: { 'X-Conversation': id.current },
+        headers: { 'X-Conversation': id.current, 'X-Session-Marker': marker },
         keepalive: true,
       }).catch(() => {})
       id.current = ''
     }
-  }
+  }, [marker])
 
-  useLayoutEffect(() => discard, [])
+  useLayoutEffect(() => discard, [discard])
   useEffect(() => {
     if (log.current) log.current.scrollTop = log.current.scrollHeight
   }, [turns])
@@ -158,6 +158,10 @@ function Conversation({ topic }: { topic: Topic }) {
           ['Assistant disabled', 'Assistant not configured'].includes(data?.message)
         ) {
           setError('The assistant is turned off. You can still use diagnostic exercises.')
+          return
+        }
+        if (response.status === 422) {
+          setError('Please rephrase your question about Python or Lithuanian. Leave out any private data.')
           return
         }
         setRetry(response.status === 429 || response.status >= 500)

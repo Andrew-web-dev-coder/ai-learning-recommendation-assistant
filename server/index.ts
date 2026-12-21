@@ -1,4 +1,4 @@
-import { forget } from './conversations.ts';
+import { resetConversation } from './conversations.ts';
 import { readContext } from './assistant-context.ts';
 
 import { createAssistant } from './assistant-service.ts';
@@ -17,7 +17,7 @@ import { saveDecision } from './recommendations.ts';
 import { configureHosting, mountFrontend } from './hosting.ts';
 
 const app = express();
-const assistant = createAssistant(openAI(process.env), readContext);
+const assistant = createAssistant(openAI(process.env), readContext, process.env.AI_MAX_CONCURRENT);
 const catalog = createCatalogService(postgresCatalogRepository);
 const PORT = Number(process.env.PORT ?? 3001);
 
@@ -33,24 +33,33 @@ app.use(express.json({ limit: '64kb', inflate: false }));
 
 const uuid = /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/;
 
-app.patch(routes.assistant, (req, res) => {
+app.patch(routes.assistant, async (req, res) => {
   const id = req.get('X-Conversation');
-  if (!id || !uuid.test(id)) return sendHttpError(res, 'invalid_message');
-  forget(req.session.assessor!.marker, id);
+  if (!id || !uuid.test(id) || req.get('Transfer-Encoding') || Number(req.get('Content-Length') ?? 0) > 0) {
+    return sendHttpError(res, 'invalid_message');
+  }
+  if (!await res.locals.stillAuthorized()) return sendHttpError(res, 'sign_in_required');
+  if (!resetConversation(req.session.assessor!.marker, res.locals.learnerId, id)) {
+    return sendHttpError(res, 'invalid_message');
+  }
   res.sendStatus(204);
 });
 
 app.post(routes.assistant, async (req, res) => {
   const id = req.get('X-Conversation');
   const { marker, expires } = req.session.assessor!;
-  const learner = res.locals.learnerId;
-  if (id !== undefined && req.get('X-Session-Marker') !== marker) {
-    return sendHttpError(res, 'sign_in_required');
-  }
   if (id !== undefined && !uuid.test(id)) return sendHttpError(res, 'invalid_message');
-  const result = await assistant(req.body, learner, id ? { id, owner: marker, expires } : undefined);
+  if (res.destroyed) return;
+  const controller = new AbortController();
+  res.once('close', () => controller.abort());
+  const result = await assistant(req.body, res.locals.learnerId, id ? { id, owner: marker, expires } : undefined,
+    { signal: controller.signal, authorized: res.locals.stillAuthorized });
+  if (res.destroyed) return;
   if (result.kind === 'ok') res.json(result.response);
-  else sendHttpError(res, result.kind);
+  else {
+    if (result.kind === 'assistant_busy') res.set('Retry-After', String(result.retryAfter ?? 2));
+    sendHttpError(res, result.kind);
+  }
 });
 
 // ==========================================
