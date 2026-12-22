@@ -10,7 +10,19 @@ globalThis.fetch = async (url, options) => {
   if (url !== 'https://api.openai.com/v1/responses') throw new Error('Unexpected URL');
   calls++;
   process.send?.(calls);
-  const { input } = JSON.parse(options.body);
+  const { input, instructions } = JSON.parse(options.body);
+  if (process.env.TUTOR_SAMPLE === 'mock') {
+    process.send?.({ ...JSON.parse(input), instructions, start: performance.now() });
+    if (JSON.parse(input).message.startsWith('Load capacity ')) {
+      // Occupy all ten real slots until the extra request returns busy.
+      await new Promise(resolve => {
+        process.once('message', resolve);
+        options.signal.addEventListener('abort', resolve, { once: true });
+      });
+    } else if (JSON.parse(input).message.startsWith('Load ')) {
+      await new Promise(resolve => setTimeout(resolve, 250));
+    }
+  }
   const { message, progress } = JSON.parse(input);
   if (message === 'private failure') {
     return new Response('private upstream details ' + options.headers.Authorization, { status: 401 });

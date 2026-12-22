@@ -365,3 +365,19 @@ test('unsafe question keeps the draft for editing and sends a scoped reset', asy
   }
   await expect(question(page)).toHaveValue('');
 });
+
+test('mixed Cyrillic and Lithuanian survive submission, rendering and reset', async ({ app, page }) => {
+  const message = 'Как читаются ą č ę ė į š ų ū ž?';
+  await open(page, app.tracks.LITHUANIAN);
+  await page.route('**/api/assistant', async route => {
+    if (route.request().method() !== 'POST') return route.continue();
+    expect(route.request().postDataJSON().message).toBe(message);
+    await route.fulfill({ json: { text: 'Пример · į mokyklą', usage: null, recommendation: null } });
+  });
+  await question(page).fill(message);
+  await submit(page).click();
+  await expect(page.getByRole('log')).toContainText(message);
+  await expect(page.getByRole('log')).toContainText('Пример · į mokyklą');
+  await reset(page).click();
+  await expect(page.getByRole('log')).toBeEmpty();
+});

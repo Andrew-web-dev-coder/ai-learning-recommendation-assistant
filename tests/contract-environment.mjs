@@ -28,7 +28,7 @@ export function contractDatabaseConfig() {
 }
 
 export async function startContractEnvironment(context, {
-  serveFrontend, writeLimit = 30, idTokenLifetime, onBackendLine, mockAssistant,
+  serveFrontend, writeLimit = 30, idTokenLifetime, onBackendLine, mockAssistant, extraSubjects, onSample, ownerTrial = false,
   aiUserLimit = 12, aiIpLimit = 40, aiConcurrent = 10,
 } = {}) {
   const config = contractDatabaseConfig();
@@ -109,13 +109,17 @@ export async function startContractEnvironment(context, {
   const origin = `http://127.0.0.1:${port}`;
   const appOrigin = origin;
   const startup = release ? ['run', 'start'] : ['server/index.ts', ...(serveFrontend ? ['--serve-frontend'] : [])];
+  if (ownerTrial) {
+    assert(!mockAssistant && !serveFrontend && !process.env.CI);
+    startup.unshift('--import', './tests/tutor/owner-transport.mjs');
+  }
   if (mockAssistant) startup.unshift('--import', './tests/mock-openai.mjs');
   const clientId = 'assessment';
   const clientSecret = randomBytes(32).toString('base64url');
   try {
     const issuer = await reservePort();
     await issuer.release();
-    oidc = await startLocalOidc({ port: issuer.port, appOrigin, clientId, clientSecret, idTokenLifetime });
+    oidc = await startLocalOidc({ port: issuer.port, appOrigin, clientId, clientSecret, idTokenLifetime, extraSubjects });
     await db.query(`INSERT INTO assessor_identities (issuer, subject, learner_id)
       SELECT $1, CASE learner_code WHEN 'DEMO_LEARNER_001' THEN 'demo-assessor' ELSE 'second-assessor' END, learner_id
       FROM learners WHERE learner_code IN ('DEMO_LEARNER_001', 'DEMO_LEARNER_002')`, [oidc.issuer]);
@@ -127,6 +131,7 @@ export async function startContractEnvironment(context, {
   // so its Node child exits before the disposable database is dropped.
   const appEnv = {
     AI_ASSISTANT_ENABLED: 'false',
+    TUTOR_SAMPLE: mockAssistant && onSample ? 'mock' : '',
     AI_USER_LIMIT: String(aiUserLimit), AI_IP_LIMIT: String(aiIpLimit), AI_MAX_CONCURRENT: String(aiConcurrent),
     NODE_ENV: 'development', PORT: String(port),
     APP_ORIGIN: appOrigin, OIDC_ISSUER: oidc.issuer, OIDC_CLIENT_ID: clientId,
@@ -149,11 +154,14 @@ export async function startContractEnvironment(context, {
     cwd: release || root,
     detached: Boolean(release),
     env: { ...process.env, ...appEnv },
-    stdio: mockAssistant ? ['ignore', 'pipe', 'pipe', 'ipc'] : ['ignore', 'pipe', 'pipe'],
+    stdio: mockAssistant || ownerTrial ? ['ignore', 'pipe', 'pipe', 'ipc'] : ['ignore', 'pipe', 'pipe'],
   });
-  // Only the synthetic preloader reports counts. No test hooks in the production service.
+  // Only test preloaders report samples. No test hooks in the production service.
   let calls = 0;
-  server.on('message', count => { calls = count; });
+  server.on('message', sample => {
+    if (typeof sample === 'number') calls = sample;
+    else onSample?.(sample);
+  });
   let exitStatus;
   let spawnError;
   serverClosed = new Promise(resolve => server.once('close', (code, signal) => {
@@ -190,7 +198,8 @@ export async function startContractEnvironment(context, {
             await admin.query(`ALTER DATABASE "${database}" ALLOW_CONNECTIONS false`);
             await admin.query('SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname = $1', [database]);
           };
-          return { db, origin, database, appOrigin, disableDatabase, providerCalls: () => calls };
+          return { db, origin, database, appOrigin, disableDatabase, providerCalls: () => calls,
+            releaseLoad: () => server.send('release') };
         } else {
           await response.body?.cancel();
         }
