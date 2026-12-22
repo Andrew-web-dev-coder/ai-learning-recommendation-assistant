@@ -34,7 +34,7 @@ The loopback identity provider is included for development and tests. The [secur
 |---|---|---|
 | Sign-in, learner isolation, quotas and safe logs | [Assistant security controls](docs/api/ASSISTANT.md#security-and-failure-handling-and-32) | Run `npm run test:contract` on disposable PostgreSQL |
 | Prompt boundaries, cancellation and provider failures | `server/assistant-service.ts`, `server/openai.ts` | Run `npm test -- server/assistant-security.test.ts` and the [mock walkthrough](docs/api/ASSISTANT_WINDOWS.md) |
-| Tutor dialogues and concurrency (MOCK) | [AND-33 evidence and owner procedure](docs/api/TUTOR_EVALUATION.md) | With disposable PostgreSQL run `npm run test:tutor`. Live quality and latency remain pending. |
+| Tutor dialogues and concurrency (MOCK) | [AND-33 evidence and owner procedure](docs/api/TUTOR_EVALUATION.md) | With disposable PostgreSQL run `npm run test:tutor`. Paid verification is disabled. Follow the [offline rehearsal](docs/api/TUTOR_EVALUATION.md#owner-runbook-after-the-independent-audit). |
 
 ## Verify the current MVP
 

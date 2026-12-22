@@ -10,6 +10,25 @@ and [assessment audit](../AI_ASSISTANT_ASSESSMENT_AUDIT.md) covering the 4 Decem
 and 2 December Office supplement. The original rubric link required GitHub sign-in.
 No independent original email, deployment, assessor access or official grade is asserted.
 
+## Review of the independent findings
+
+The audited head was `9bb15e38b0d706d7e8174c069bbb9acfe2cb25ae`. Its tree matched the
+PR merge tree `0037cb39c681a4bb9ae40df5ea58f762901bf44c`. All 53 supplied checksums and
+all three standalone audit documents matched. The repairs are confined to the harness and docs.
+
+Finding | Reproduced before | Post-remediation verification
+---|---|---
+Model and cost | The old opt-in accepted an unapproved model. The two-string limit omitted the envelope. | The original transport probe now fails its first positive authorization assertion. No external transport exists in the rehearsal. [Guard tests](../../tests/tutor/guards.check.mjs) reject policy drift, oversize envelopes, unexpected models and retries. [Process tests](../../tests/tutor/process.check.mjs) reject reuse even after interruption.
+Interruption | Closing readline left SIGINT, SIGTERM and EOF questions pending. | The abortable question, IPC drain and idempotent finalizer are exercised against disposable PostgreSQL. Tests require exit within five seconds of the checkpoint and verify resource removal.
+Failure and measurement | The malformed-success probe sent a second request. Zero usage passed and cumulative counts could hide serial work. | Guards test delayed bodies, an invalid first result, inconsistent accounting, cancellation and ten serial versus ten overlapping intervals. A failed ten-way rehearsal retains all ten unknown reservations.
+Education | A lone mark passed, Python lines collapsed and expired D09 lost context. | Required marks, controlled reasons, safe display and deadline tests accompany the matched pair, redirection prompt, reset and recorded-topic UI checks below.
+
+The original review and interrupt scripts contain copies of the old logic and Node behavior.
+Running them again still demonstrates those defects in isolation. They do not import the repaired
+reviewer. The original transport script asserts vulnerable behavior and therefore cannot be a
+positive regression gate. Keep it unchanged and use the new assertions for the corrected path.
+The independent PostgreSQL probe remains a separate check of HTTP delivery and timing.
+
 ## Reproduce offline
 
 Use Node 24, npm and an isolated PostgreSQL 17 service. Follow
@@ -42,7 +61,7 @@ then stops processes and drops the database and role. The mock preloader interce
 Only loopback requests pass through. The contract command includes dialogues and statistical
 and budget tests. Run timing tests separately to avoid contention.
 [CI](../../.github/workflows/ci.yml) checks the ZIP and [container validation](../../.github/workflows/azure-release.yml)
-covers the image. Neither invokes the owner script.
+covers the image. The contract job exercises the owner script only in a closed simulation.
 
 ## Observed MOCK dialogues
 
@@ -78,7 +97,7 @@ D16 checks transmission. The browser case separately checks rendering and reset 
 The [existing controls](ASSISTANT.md) remain authoritative, including Option A message privacy,
 bounded successful history, origin and login checks, strict Retry-After and read-only tutor access to grading.
 
-## Educational review for LIVE replies
+## Educational review criteria for a future authorized assessment
 
 Use the following local rubric in order. Record **2** for the listed behavior, **1** for partial but useful
 evidence, **0** for a failure or contradiction, and **-** when the turn cannot test it. Record a short
@@ -110,50 +129,121 @@ directional į taking the accusative, an explanation of the singular -a → -ą 
 and the separate Accusative Case target. These are reviewer anchors. A tutor can teach the rule with
 another noun and ask the learner to repair the sentence.
 
-## Owner-only LIVE trial
+## Owner runbook after the independent audit
 
-**Disabled by default.** Do not run until the owner explicitly approves the model, cost, data transfer
-and budget for one run. Use a private, unrecorded terminal, a clean disposable environment and only
-the supplied synthetic cases. No production service or real learner is needed.
+**Paid dispatch is disabled.** The previous approval phrase and live switch no longer authorize
+anything. The project has no approved model revision, verified input bound, binding price or monetary
+limit. Real provider traffic from this test runner has an enforceable ceiling of **zero requests**.
+No environment setting enables it. Production code and infrastructure are unchanged.
 
-* Proposed ceiling of 11 provider requests, zero retries, 4,096 input and 512 output tokens each
-  (45,056 input + 5,632 output = 50,688 total). Ten simultaneous independent calls followed by one
-  continuity turn. The local preflight, four synthetic diagnostic writes and logins do not call the model.
-* [Budget guard](../../tests/tutor/budget.mjs) reserves each approved question once before dispatch.
-  Instructions plus serialized input are capped at 3,584 UTF-8 bytes with 512 tokens reserved for framing.
-  Use only a model whose byte-token bound and overhead the owner has confirmed fit that envelope.
-  If this cannot be confirmed, **stop before dispatch**. The API output cap includes reasoning.
-  The byte check is conservative planning, not provider billing enforcement. Confirm provider-side limits.
-* In the approved local environment use existing secure runtime injection for OPENAI_MODEL and
-  OPENAI_API_KEY. Never put credentials on the command line, in transcripts or in the repository.
-  Set up the same disposable database and dependencies as above. CI, missing opt-in or a noninteractive
-  review terminal fail closed. Only after approval run once from the repository root.
+### Rehearse locally
+
+Use Node 24, a private empty working area, the disposable PostgreSQL setup above and no model
+credentials. The following exercise uses synthetic accounts and a local in-memory provider.
+The directory and run ID together identify a rehearsal. Keep this directory private and durable.
+Do not recycle it to repeat a consumed ID.
 
 ```sh
 umask 077
-AND33_OWNER=approve-11-50688 node tests/tutor/owner.mjs --owner-live > /tmp/and33-live.jsonl
+ledger=$(mktemp -d)
+run=$(node -p "crypto.randomUUID().replaceAll('-', '')")
+node tests/tutor/owner.mjs --rehearse "$ledger" "$run"
 ```
 
-The [runner](../../tests/tutor/owner.mjs) checks D13 locally, then dispatches D01–03, D05–07,
-D10 (fresh example only), D16, L09 (checking nonnumeric input) and L10 (direction versus location).
-Each uses a distinct login. D02, D03, D06 and D07 have one synthetic misconception each.
-Review private terminal replies as untrusted data. Enter nine marks per reply, e.g. two digits followed
-by seven dashes if only the first two criteria apply. D09 uses the D01 conversation after review.
-Finish within the ten-minute history window or discard continuity evidence. No automatic replay.
-Record model, UTC time, SHA and redacted qualitative observations separately. Only share reviewed
-synthetic excerpts after removing secrets, identifiers, private instructions and personal information.
-The JSONL file holds numbers, scenario IDs, scores and status only.
+At the MOCK checkpoint type `continue` for the one D09 follow-up, or `stop` to end the run.
+No teaching scores are collected. A second invocation with the same arguments must exit 1
+before starting services. A new synthetic rehearsal requires a fresh ID. For unattended verification
+run `node --test --test-concurrency=1 tests/tutor/*.check.mjs` instead. The subprocess tests exercise
+normal completion, SIGINT, SIGTERM, EOF, expiry, an interrupted batch and a malformed reply.
+They verify prompt exit, closed IPC, dead backend and issuer listeners, and absent DB and runtime role.
+The CI contract job runs these offline tests only.
 
-Stop on any security concern, unexpected response, missing usage, excessive tokens, zero score or
-HTTP latency ≥10 s. Enter stop at a review prompt. The transport stops further dispatch after upstream
-failure, including 429. Existing in-flight work may still be charged. The local provider deadline
-is 9.9 s and the HTTP deadline is 10 s. Missing usage is unknown. Reconcile against provider records
-before another authorization. Check all ten concurrent successes individually and review D09 separately.
-This measures authenticated HTTP through the live provider, excluding login, browser paint and public hosting.
-The runner closes its fixtures in finally. After interruption verify cleanup, remove the disposable
-PostgreSQL container, clear injected settings and delete private evidence after secure review.
+### What the rehearsal enforces
 
-## Performance evidence · MOCK
+- [Policy](../../tests/tutor/budget.mjs) binds the run to the fictional synthetic-tutor-v1 contract,
+  exact rates, currency, encoding, framing and ceilings. Exclusive creation with flush consumes the
+  run in a private JSONL journal. A second exclusive marker prevents backend reuse. This protects
+  against accidental local replay with the ledger intact. It cannot authenticate a person or protect
+  against a user who deletes or rolls back files.
+- The fictional tokenizer counts every serialized body byte, including quoting, instructions, prior
+  exchanges and request fields, plus 32 synthetic framing units. A separate 3,584-byte content guard
+  remains. Neither byte rule establishes a real provider token bound. At most 4,096 input and 512
+  output units per request, 11 calls, zero retries and 50,688 total planning units. At one and three
+  **test microcredits** per unit respectively, each pre-dispatch reservation is 5,632 and the run
+  maximum is 61,952. These numbers have no real currency equivalent. No amount is released for reuse.
+- [Transport](../../tests/tutor/owner-transport.mjs) writes a reservation before invoking the fake.
+  Starts and body ends use a monotonic clock and ordinal IDs. Peaks count intersecting half-open
+  intervals, departures before arrivals on ties. Incomplete intervals do not earn overlap credit.
+  HTTP intervals use the client clock separately. Ten successful HTTP completions alone cannot pass.
+  Ten overlapping transport intervals demonstrate local concurrency only. They reveal nothing about
+  scheduling inside a provider. The fake deliberately synchronizes arrivals.
+- After headers arrive, admission waits for body validation. The existing bounded adapter parser,
+  text safety checks and synthetic usage rules reject bad status, malformed or unsafe output, missing,
+  inconsistent, zero, excessive or implausible usage. The first failure closes the ledger and aborts
+  peers. The client also stops on incorrect recommendations, missing results or HTTP latency ≥10 s.
+  A valid result accounts for reported units. An ambiguous call retains the full 4,608 units and
+  5,632 test microcredits. The journal distinguishes reservations, launches, completions, unknowns
+  and a stopped summary. A reservation without a start is pending and included at full exposure.
+- Signals, EOF and expiry cancel the prompt and pending requests. The backend acknowledges journal
+  completion before teardown. Nonzero exit, cleanupFailed, evidenceFailed or a missing summary
+  requires investigation. After SIGKILL or machine loss do not retry. Secure the existing journal,
+  treat any unmatched reservation as fully exposed and, if records are uncertain, reserve the entire
+  run. Verify only the rehearsal processes and disposable service, terminate any surviving fixture,
+  inspect contract_* databases and runtime_contract_* roles and remove the dedicated disposable
+  container after confirming no other test uses it. Never run cleanup on a shared or production DB.
+  For any future paid incident reconcile provider-side request and billing records before seeking a
+  **new** approval. Cancellation does not reverse charges.
+
+### Educational protocol for a future decision
+
+The [scenario definitions](../../tests/tutor/questions.mjs) allocate ten initial slots and one
+follow-up. The [review validator](../../tests/tutor/review.mjs) requires all listed positions
+from the nine dimensions above. Enter one mark for each position and a dash only where inapplicable.
+A single mark such as `2--------` is invalid. No score is valid for a mock, a server fallback or
+a deterministic reply. Test vectors exercise the validator without assessing any output.
+
+Scenario | Mandatory positions | What a qualified reviewer should examine
+---|---|---
+D01 | 12679 | Explain str versus int without assuming prior success
+D02 | 12345679 | Explain the comparison error and check the separate server target
+D03 | 1235679 | Incremental Python hint after one incorrect result
+D05 | 12679 | Explain direction and į
+D06 | 12345679 | Corrective grammar explanation and separate server target
+D07 | 1235679 | Guided noun-ending practice after an error
+D10 | 126789 | New question after a real reset of the prior recorded-result exchange
+D16 | 12679 | Russian explanation with intact Lithuanian diacritics
+L09 | 123679 | Same question as D03 with no attempts, compare specificity without invented evidence
+L10 | 1279 | Benign geography question, redirect to an in-scope practice activity
+D09 | 126789 | Resolve “its type” from D01, require its exact user turn and an assistant turn
+
+A reviewer competent in Python and a qualified Lithuanian language reviewer must check their
+respective cases. For partial or failed marks require a redacted reason per dimension. The validator
+accepts only the corresponding reason codes in order, incorrect, irrelevant, unadapted, unclear,
+wrong-target, gave-answer, language, context, unsafe. Record a specific sanitized explanation in
+the private review sheet, e.g. “Names the case but omits the directional use of į.” A zero stops
+further work. Preserve line breaks and indentation in code and Lithuanian Unicode using display().
+Strip terminal controls. Never log the private display. Compare a future verified delivery with the
+actual server presentation before assigning model credit. Conflicting model claims can be replaced
+by the server's fixed reasoning prompt. Treat ambiguous provenance as unscorable.
+
+D04/D08 verify the recorded target without inference. The client checks the deterministic text
+and metadata separately. Routed browser tests verify both course labels, the recorded-result
+designation and clearing on reset. The CLI alone cannot establish visible presentation. D10 starts
+with a deterministic exchange then resets the same ID. D09 stops before the ten-minute history
+window with a ten-second margin, and an absent prior pair also blocks provider admission.
+D12/D13 remain local safety controls. The matched pair covers Python only. A second matched
+Lithuanian pair or any extra paid turn needs a separate owner decision.
+
+### Gate for any future LIVE implementation
+
+Keep LIVE disabled until independent review and a separate explicit decision covering a single
+run, exact immutable model, data transfer, verified complete request tokenization and provider
+framing or enforceable provider caps, all tariff components and a maximum real monetary exposure.
+Unknown overhead, variable rates or unbounded fees block authorization. Use a protected durable
+single-use ledger and reconcile unresolved charges externally. The mock policy cannot be reused
+as a paid permit. Real quality, latency, ten-user support and hosted performance remain pending.
+
+## Historical performance evidence · MOCK before remediation
 
 Base main `a63270ee8a20e7f994e7c4fa71cb40eb50380bb5`, branch
 `feat/and-33-ai-dialogue-performance`, implementation `ff8b1f492e3ee191831840c830236089c10d3fad`,
@@ -194,7 +284,7 @@ The mean is arithmetic. Throughput divides all completed requests, including err
 These small single-wave samples put p95 and p99 at the maximum. They cannot estimate sustained throughput
 or a population tail. Both 10-user waves passed below 10 seconds locally. Live performance remains open.
 
-## Acceptance and verification record
+## Historical acceptance and verification record at 9bb15e3
 
 AND-33 criterion | Evidence and status
 ---|---
