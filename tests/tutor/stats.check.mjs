@@ -13,13 +13,19 @@ test('nearest rank including a single observation and even-sized samples', () =>
   })
 })
 
-import { authorized, budget } from './budget.mjs'
+import { authorized, budget, policy } from './budget.mjs'
 import { batch, questions } from './questions.mjs'
 
 test('owner opt-in is explicit and unavailable in CI', () => {
   const env = { OPENAI_MODEL: 'fixture', OPENAI_API_KEY: 'fixture' }
   assert.equal(authorized(env), false)
   env.AND33_OWNER = 'approve-11-50688'
+  assert.equal(authorized(env), false)
+  Object.assign(env, {
+    OPENAI_MODEL: policy.model,
+    OPENAI_API_KEY: 'fixture-only',
+    AND33_OWNER: 'simulation-only',
+  })
   assert.equal(authorized(env), true)
   assert.equal(authorized({ ...env, CI: 'true' }), false)
 })
@@ -27,7 +33,12 @@ test('owner opt-in is explicit and unavailable in CI', () => {
 test('trial reserves once per allowed question, aborts on overspend and blocks retries', () => {
   const body = (key, instructions = '') =>
     JSON.stringify({
-      input: JSON.stringify({ message: questions[key] }),
+      model: policy.model,
+      input: JSON.stringify({
+        message: questions[key],
+        progress: { recentResults: key === 'L09' ? [] : [false] },
+        history: key === 'D09' ? [{ user: questions.D01, assistant: 'Example' }] : [],
+      }),
       instructions,
       max_output_tokens: 512,
       store: false,

@@ -18,14 +18,17 @@ export function stats(times) {
     max: p(1),
   }
 }
-export async function fixture(t, size, ownerTrial = false) {
+export async function fixture(t, size, trial) {
   const extraSubjects = Array.from({ length: size }, (_, i) => 'tutor-' + i)
   const samples = []
   const { origin, db, providerCalls, releaseLoad } = await startContractEnvironment(t, {
-    mockAssistant: !ownerTrial,
-    ownerTrial,
+    mockAssistant: !trial,
+    trial,
     extraSubjects,
-    onSample: (x) => samples.push(x),
+    onSample: (x) => {
+      samples.push(x)
+      trial?.event?.(x)
+    },
   })
   await db.query(
     `WITH added AS (INSERT INTO learners(learner_code) SELECT unnest($1::text[]) RETURNING *)
@@ -42,6 +45,7 @@ export async function fixture(t, size, ownerTrial = false) {
     topics[course] = { ...row, attempt }
   }
   async function login(i) {
+    trial?.signal.throwIfAborted()
     const { cookie } = await signIn(origin, extraSubjects[i])
     assert.ok(cookie)
     const auth = await fetch(origin + '/api/auth/session', { headers: { Cookie: cookie } })
@@ -66,7 +70,9 @@ export async function fixture(t, size, ownerTrial = false) {
         headers,
         method: action === 'reset' ? 'PATCH' : 'POST',
         redirect: 'error',
-        signal: AbortSignal.timeout(ownerTrial ? 10000 : 8000),
+        signal: trial
+          ? AbortSignal.any([trial.signal, AbortSignal.timeout(10000)])
+          : AbortSignal.timeout(8000),
         body:
           action === 'reset'
             ? undefined

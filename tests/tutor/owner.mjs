@@ -1,115 +1,177 @@
-import { authorized } from './budget.mjs'
+import { resolve } from 'node:path'
+import { readFileSync } from 'node:fs'
+import { approval, consume, record, perCall } from './budget.mjs'
 import { questions, batch } from './questions.mjs'
-import { stripVTControlCharacters } from 'node:util'
-import { createInterface } from 'node:readline/promises'
+import { reviewer, source, checkDeadline } from './review.mjs'
+import { summary, peak } from './owner-transport.mjs'
 
+// The former paid entry point is retired. Only a closed, synthetic rehearsal exists.
+const [mode, directory, run, exercise = 'normal'] = process.argv.slice(2)
 if (
-  !authorized(process.env) ||
-  process.argv[2] !== '--owner-live' ||
-  !process.stdin.isTTY ||
-  !process.stderr.isTTY
+  mode !== '--rehearse' ||
+  !directory ||
+  !run ||
+  !['normal', 'stall', 'expire', 'invalid'].includes(exercise)
 ) {
   console.error('LIVE disabled')
   process.exit(1)
 }
-const cleanup = []
-const terminal = createInterface({ input: process.stdin, output: process.stderr })
-// An interrupt ends review and prevents the follow-up. Pending requests may still be billed.
-let interrupted = false
-function stop() {
-  interrupted = true
-  terminal.close()
-}
-terminal.on('SIGINT', stop)
-process.on('SIGTERM', stop)
-let calls = () => 0
-let knownTokens = 0
+// The OIDC fixture emits startup notices. Keep stdout machine readable.
+console.info = console.warn
+console.log = console.warn
+let file
 try {
-  const { fixture, round, stats } = await import('./fixture.mjs')
-  const env = await fixture({ after: (fn) => cleanup.push(fn) }, 10, true)
-  calls = env.providerCalls
+  file = consume(resolve(directory), approval(run))
+} catch {
+  console.error('Simulation authorization rejected')
+  process.exit(1)
+}
+const controller = new AbortController()
+const { signal } = controller
+const terminal = reviewer(controller)
+let cleanup,
+  cleanupFailed = false,
+  completed = false
+const report = { mode: 'MOCK', client: [], phase: 'setup' }
+const notify = (event) => process.send?.(event)
+try {
+  const { fixture } = await import('./fixture.mjs')
+  const env = await fixture(
+    {
+      after: (fn) => {
+        cleanup = fn
+      },
+    },
+    10,
+    {
+      file,
+      signal,
+      mode: exercise,
+      resources: (resources) => notify({ resources }),
+      event: (event) => {
+        if (event.event === 'start') notify({ started: event.id })
+      },
+    },
+  )
   const cases = batch.map((key, i) => ({
     key,
     user: env.users[i],
     id: crypto.randomUUID(),
-    course: ['D05', 'D06', 'D07', 'D16', 'L10'].includes(key) ? 'lithuanian' : 'python',
+    course: ['D05', 'D06', 'D07', 'D16'].includes(key) ? 'lithuanian' : 'python',
     scenario: ['D02', 'D06'].includes(key) ? 'mistake' : 'hint',
   }))
-  for (const { key, user, course } of cases) {
-    if (
-      ['D02', 'D03', 'D06', 'D07'].includes(key) &&
-      (await user(null, { course, action: 'seed' })).status !== 201
-    )
-      throw Error()
+  for (const c of cases) {
+    if (['D02', 'D03', 'D06', 'D07'].includes(c.key)) {
+      const seed = await c.user(null, { ...c, action: 'seed' })
+      if (seed.status !== 201) throw Error()
+      const target = c.course === 'python' ? 'Type Conversion' : 'Accusative Case'
+      const next = await c.user(questions[c.course === 'python' ? 'D04' : 'D08'], {
+        ...c,
+        id: crypto.randomUUID(),
+        scenario: 'next',
+      })
+      if (
+        next.status !== 200 ||
+        next.data.usage !== null ||
+        next.data.recommendation?.title !== target ||
+        !next.data.text.includes(target)
+      )
+        throw Error()
+    }
+    if (c.key === 'D10') {
+      if ((await c.user(questions.D04, { ...c, scenario: 'next' })).status !== 200) throw Error()
+      if ((await c.user(null, { ...c, action: 'reset' })).status !== 204) throw Error()
+    }
   }
-  // Verify local injection rejection before spending anything.
-  if ((await env.users[0](questions.D13)).status !== 422 || calls() !== 0) throw Error()
-  async function run(group) {
-    if (interrupted) throw Error()
-    const results = await Promise.allSettled(group.map((c) => c.user(questions[c.key], c)))
-    const times = []
-    let failed = false
-    for (const [i, result] of results.entries()) {
-      const { key, course } = group[i]
-      if (result.status === 'rejected') {
-        failed = true
-        console.log(JSON.stringify({ key, error: true }))
-        continue
-      }
-      const { status, data, ms } = result.value
-      const usage = data.usage
-      const target = ['D02', 'D03', 'D06', 'D07'].includes(key)
-        ? course === 'python'
+  if ((await env.users[0](questions.D13)).status !== 422 || env.samples.length) throw Error()
+  const start = performance.now()
+  async function turn(c) {
+    const row = { key: c.key, start: performance.now() }
+    report.client.push(row)
+    try {
+      signal.throwIfAborted()
+      if (c.key === 'D09') checkDeadline(start)
+      const r = await c.user(questions[c.key], c)
+      row.status = r.status
+      row.source = source(c.scenario, r.data.text)
+      const target = ['D02', 'D03', 'D06', 'D07'].includes(c.key)
+        ? c.course === 'python'
           ? 'Type Conversion'
           : 'Accusative Case'
         : undefined
       if (
-        status !== 200 ||
-        !usage ||
-        usage.input_tokens > 4096 ||
-        usage.output_tokens > 512 ||
-        ms >= 10000 ||
-        !data.text ||
-        data.recommendation?.title !== target
+        r.status !== 200 ||
+        !r.data.usage ||
+        r.ms >= 10000 ||
+        row.source !== 'mock' ||
+        r.data.recommendation?.title !== target
       )
-        failed = true
-      knownTokens += usage?.total_tokens ?? 0
-      times.push(ms)
-      console.log(
-        JSON.stringify({
-          key,
-          status,
-          ms: round(ms),
-          tokens: usage?.total_tokens,
-          input: usage?.input_tokens,
-          output: usage?.output_tokens,
-        }),
-      )
-    }
-    if (interrupted || failed || calls() !== (group.length === 10 ? 10 : 11)) throw Error()
-    console.log(JSON.stringify({ latencyMs: stats(times) }))
-    for (const [i, { value }] of results.entries()) {
-      const key = group[i].key
-      const text = stripVTControlCharacters(value.data.text).replace(/[\p{Cc}\p{Cf}]/gu, ' ')
-      const scores = await terminal.question(
-        `\n${key} ${questions[key]}\n${text}\nRubric 1–9 (0/1/2/-), other input stops > `,
-      )
-      if (!/^[012-]{9}$/.test(scores) || scores === '---------') throw Error()
-      console.log(JSON.stringify({ key, scores }))
-      if (scores.includes('0')) throw Error()
+        throw Error()
+      return r
+    } catch {
+      controller.abort()
+      throw Error('Stopped')
+    } finally {
+      row.end = performance.now()
     }
   }
-  await run(cases)
-  await run([{ ...cases[0], key: 'D09' }])
+  report.phase = 'batch'
+  const results = await Promise.allSettled(cases.map(turn))
+  // The backend writes each event before returning HTTP. IPC delivery can lag HTTP.
+  const intervals = readFileSync(file, 'utf8')
+    .trim()
+    .split('\n')
+    .map((line) => JSON.parse(line))
+    .filter((x) => x.event === 'end')
+  if (results.some((r) => r.status === 'rejected') || intervals.length !== 10 || peak(intervals) !== 10)
+    throw Error()
+  report.batchTransportPeak = peak(intervals)
+  report.phase = 'review'
+  const answer = terminal.ask(
+    'MOCK only. Type continue to rehearse D09 or stop > ',
+    exercise === 'expire' ? 100 : 590000 - (performance.now() - start),
+  )
+  notify({ review: true })
+  if ((await answer) !== 'continue') throw Error()
+  report.phase = 'follow-up'
+  await turn({ ...cases[0], key: 'D09' })
+  completed = true
 } catch {
-  process.exitCode = 1
-  console.error('STOP. Reconcile any unknown usage before further trials.')
+  controller.abort()
 } finally {
+  report.clientPeak = peak(report.client)
   terminal.close()
-  console.log(JSON.stringify({ mode: 'LIVE', calls: calls(), knownTokens, stopped: !!process.exitCode }))
-  for (const fn of cleanup)
-    await fn().catch(() => {
-      console.error('Check fixture cleanup')
-      process.exitCode = 1
-    })
+  try {
+    if (cleanup) {
+      await cleanup()
+      await cleanup()
+    }
+  } catch {
+    cleanupFailed = true
+  }
+  report.cleanupFailed = cleanupFailed
+  try {
+    const events = readFileSync(file, 'utf8')
+      .trim()
+      .split('\n')
+      .map((line) => JSON.parse(line))
+    const intervals = events
+      .filter((e) => e.event === 'start')
+      .map(({ id, start }) => events.find((e) => e.id === id && e.event === 'end') ?? { id, start })
+    const pending = events.filter((e) => e.event === 'reserved').length - intervals.length
+    Object.assign(report, summary(intervals), { pending, cleanupFailed })
+    report.reservedTokens += pending * 4608
+    report.reservedCost += pending * perCall
+    if (pending || report.unknown || report.dispatched !== 11 || signal.aborted || cleanupFailed)
+      completed = false
+    report.stopped = !completed
+    record(file, { event: 'summary', ...report })
+  } catch {
+    completed = false
+    report.stopped = true
+    report.evidenceFailed = true
+  }
+  process.stdout.write(JSON.stringify(report) + '\n')
+  if (!completed) process.exitCode = 1
+  process.disconnect?.()
 }

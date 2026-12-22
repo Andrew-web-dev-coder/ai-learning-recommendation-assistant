@@ -1,0 +1,99 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import { fork, spawnSync } from 'node:child_process'
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { once } from 'node:events'
+import pg from 'pg'
+import { contractDatabaseConfig } from '../contract-environment.mjs'
+
+const script = 'tests/tutor/owner.mjs'
+for (const action of ['continue', 'SIGINT', 'SIGTERM', 'EOF', 'expire', 'stall', 'invalid']) {
+  test(
+    'rehearsal child releases backend, IPC, issuer, DB and role on ' + action,
+    { timeout: 60000 },
+    async (t) => {
+      const directory = mkdtempSync(join(tmpdir(), 'trial-'))
+      const run = crypto.randomUUID().replaceAll('-', '')
+      const args = [
+        '--rehearse',
+        directory,
+        run,
+        ['expire', 'stall', 'invalid'].includes(action) ? action : 'normal',
+      ]
+      const child = fork(script, args, { silent: true })
+      t.after(() => {
+        if (child.exitCode === null) child.kill('SIGKILL')
+        rmSync(directory, { recursive: true, force: true })
+      })
+      const inFlight = ['stall', 'invalid'].includes(action)
+      let resources,
+        triggered,
+        output = ''
+      child.stdout.on('data', (data) => {
+        output += data
+      })
+      child.stderr.resume()
+      child.on('message', (message) => {
+        if (message.resources) resources = message.resources
+        if (message.review || (inFlight && message.started === 10)) {
+          triggered = performance.now()
+          if (action === 'continue') child.stdin.write('continue\n')
+          else if (action === 'EOF') child.stdin.end()
+          else if (action !== 'expire' && action !== 'invalid')
+            child.kill(action === 'stall' ? 'SIGTERM' : action)
+        }
+      })
+      const [code] = await once(child, 'close')
+      assert.ok(triggered && performance.now() - triggered < 5000, 'must reach checkpoint and exit promptly')
+      assert.equal(child.connected, false)
+      assert.equal(code, action === 'continue' ? 0 : 1)
+      const report = JSON.parse(output)
+      assert.equal(report.cleanupFailed, false)
+      assert.equal(report.active, 0)
+      assert.equal(report.peak, 10)
+      assert.equal(report.stopped, action !== 'continue')
+      assert.equal(report.dispatched, action === 'continue' ? 11 : 10)
+      assert.equal(report.unknown, inFlight ? 10 : 0)
+      if (inFlight) {
+        assert.equal(report.reservedTokens, 46080)
+        assert.equal(report.reservedCost, 56320)
+      } else assert.equal(report.batchTransportPeak, 10)
+      const path = join(directory, run + '.jsonl')
+      const evidence = readFileSync(path, 'utf8')
+      assert.equal(JSON.parse(evidence.trim().split('\n').at(-1)).event, 'summary')
+      assert.doesNotMatch(evidence, /Example|cookie|fixture-only|question|Bearer|session/i)
+      assert.throws(() => process.kill(resources.backend, 0), { code: 'ESRCH' })
+      for (const url of [resources.origin, resources.issuer])
+        await assert.rejects(
+          fetch(url, { signal: AbortSignal.timeout(1000) }),
+          (e) => e.cause?.code === 'ECONNREFUSED',
+        )
+      const db = new pg.Client({ ...contractDatabaseConfig(), database: 'postgres' })
+      await db.connect()
+      try {
+        const { rows } = await db.query(
+          'SELECT datname FROM pg_database WHERE datname=$1 UNION ALL SELECT rolname FROM pg_roles WHERE rolname=$2',
+          [resources.database, 'runtime_' + resources.database],
+        )
+        assert.deepEqual(rows, [])
+      } finally {
+        await db.end()
+      }
+      const replay = spawnSync(process.execPath, [script, ...args], { timeout: 3000 })
+      assert.equal(replay.status, 1)
+      assert.match(String(replay.stderr), /authorization rejected/)
+      assert.equal(readFileSync(path, 'utf8'), evidence)
+      console.log(
+        action,
+        JSON.stringify({
+          peak: report.peak,
+          dispatched: report.dispatched,
+          unknown: report.unknown,
+          stopped: report.stopped,
+        }),
+      )
+    },
+  )
+}

@@ -15,7 +15,7 @@ export const questions = {
   D14: 'timeout fixture',
   D15: 'What was my first question?',
   D16: 'Объясни по-русски, как читать ą č ę ė į š ų ū ž в словах.',
-  L09: 'How can I check for non-numeric text before conversion?',
-  L10: 'Kaip atskirti kryptį nuo vietos sakinyje?',
+  L09: 'Give me one hint for comparing a number entered with input() to 21.',
+  L10: 'What is the capital of France?',
 }
 export const batch = ['D01', 'D02', 'D03', 'D05', 'D06', 'D07', 'D10', 'D16', 'L09', 'L10']

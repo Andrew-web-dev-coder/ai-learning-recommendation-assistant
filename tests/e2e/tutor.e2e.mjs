@@ -381,3 +381,28 @@ test('mixed Cyrillic and Lithuanian survive submission, rendering and reset', as
   await reset(page).click();
   await expect(page.getByRole('log')).toBeEmpty();
 });
+
+for (const [course, title] of [['PYTHON', 'Type Conversion'], ['LITHUANIAN', 'Accusative Case']]) {
+  test(course + ' recorded next topic is separate from guidance and clears on reset', async ({ app, page }) => {
+    await open(page, app.tracks[course]);
+    await page.route('**/api/assistant', async route => {
+      if (route.request().method() !== 'POST') return route.continue();
+      expect(route.request().postDataJSON().scenario).toBe('next');
+      await route.fulfill({ json: {
+        text: 'Your latest attempt was incorrect. Review ' + title + ', then retry the exercise.',
+        usage: null, recommendation: { topic_id: '2', title },
+      } });
+    });
+    await page.getByLabel('What do you need?').selectOption('next');
+    await question(page).fill('What should I review?');
+    await submit(page).click();
+    const log = page.getByRole('log');
+    const target = page.getByText('Official recommendation · ' + title);
+    await expect(log).toContainText('Assistant · recorded result');
+    await expect(log).not.toContainText('AI guidance');
+    await expect(target).toBeVisible();
+    await reset(page).click();
+    await expect(log).toBeEmpty();
+    await expect(target).toHaveCount(0);
+  });
+}
