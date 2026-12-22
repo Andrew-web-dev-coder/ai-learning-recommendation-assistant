@@ -32,5 +32,7 @@ export function unsafeContent(text: string) {
 
 export function validText(value: unknown, limit: number): value is string {
   return typeof value === 'string' && value.length <= limit && !/\p{Cs}/u.test(value) &&
-    !!value.replace(/[\p{Cf}\p{Cc}\s]/gu, '');
+    // Require content beyond whitespace, controls, default-ignorable code points
+    // and the blank Braille cell. Inspect only; do not rewrite meaningful text.
+    /[^\p{Cf}\p{Cc}\p{Default_Ignorable_Code_Point}\s\u2800]/u.test(value);
 }

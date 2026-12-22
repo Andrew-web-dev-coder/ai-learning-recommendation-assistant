@@ -235,3 +235,88 @@ it('never commits malformed, unsafe or refused output', async () => {
   expect(request).toHaveBeenCalledTimes(invalid.length + 1);
   expect(JSON.parse(JSON.parse(String(request.mock.calls.at(-1)?.[1]?.body)).input).history).toEqual([]);
 });
+
+// Targeted AND-32 regressions. These are supplemental to the independent audit.
+const invisibleMessages = ['', ' \t\n', '\u200b\u2060', '\u034f', '\ufe0f',
+  '\u115f\u1160', '\u3164', '\uffa0', '\u2800', '\u{e0100}', ' \u034f\ufe0f\u2800\n'];
+
+it('rejects invisible-only learner messages without lookup or generation and preserves history', async () => {
+  const generate = vi.fn().mockResolvedValue(success);
+  const lookup = vi.fn(read);
+  const ask = createAssistant({ generate }, lookup, '1');
+  expect((await ask(body, '1', session)).kind).toBe('ok');
+  for (const message of invisibleMessages) {
+    for (const scenario of ['hint', 'mistake', 'next']) {
+      expect(await ask({ ...body, message, scenario }, '1', session)).toEqual({ kind: 'invalid_message' });
+    }
+  }
+  expect(lookup).toHaveBeenCalledTimes(1);
+  expect(generate).toHaveBeenCalledTimes(1);
+  expect((await ask({ ...body, message: 'Continue' }, '1', session)).kind).toBe('ok');
+  expect(JSON.parse(generate.mock.calls[1][0].message).history)
+    .toEqual([{ user: body.message, assistant: 'Example' }]);
+});
+
+it('rejects invisible-only provider output without committing a turn and releases capacity', async () => {
+  const request = vi.fn<typeof fetch>().mockResolvedValueOnce(completed());
+  const ask = createAssistant(openAI(env, request), read, '1');
+  expect((await ask(body, '1', session)).kind).toBe('ok');
+  for (const text of invisibleMessages) {
+    request.mockResolvedValueOnce(Response.json({ status: 'completed', output: [output(text)] }));
+    expect(await ask({ ...body, message: 'Clue' }, '1', session))
+      .toEqual({ kind: 'assistant_invalid_response' });
+  }
+  request.mockResolvedValueOnce(completed());
+  expect((await ask({ ...body, message: 'Continue' }, '1', session)).kind).toBe('ok');
+  expect(request).toHaveBeenCalledTimes(invisibleMessages.length + 2);
+  expect(JSON.parse(JSON.parse(String(request.mock.calls.at(-1)?.[1]?.body)).input).history)
+    .toEqual([{ user: body.message, assistant: 'Example' }]);
+});
+
+it.each([
+  ['PYTHON', 'if True:\n    print("ąžuolas")\n    print("👩‍💻")'],
+  ['LITHUANIAN', 'Kodėl rašome „į mokyklą“? a\u0328 e\u0307 👍\ufe0f'],
+  ['LITHUANIAN', 'ą'.repeat(2000)],
+] as const)('preserves meaningful %s Unicode in input and output %#', async (course, message) => {
+  const reply = 'Pavyzdys: a\u0328, 👩‍💻\n    print(1)';
+  const generate = vi.fn().mockResolvedValue({ kind: 'ok', response: { text: reply, usage: null } });
+  const ask = createAssistant({ generate }, async () => ({ course, topic: 'Example', attempts: [] }), '1');
+  const result = await ask({ ...body, message }, '1', session);
+  expect(result.kind).toBe('ok');
+  if (result.kind === 'ok') expect(result.response.text).toBe(reply);
+  expect(JSON.parse(generate.mock.calls[0][0].message).message).toBe(message);
+  expect(generate).toHaveBeenCalledTimes(1);
+});
+
+it.each([
+  'Fri, 01 Jan 2026 00:00:00 GMT', // wrong weekday, otherwise valid
+  'Mon, 30 Feb 2026 00:00:00 GMT', // normalized by Date.parse
+  'Thu, 01 Jan 2026 24:00:00 GMT',
+  'Thu, 01 Jan 2026 00:00:00 UTC',
+  'Thu, 01 Jan 2026 00:00:00 GMT, 0',
+  'Thursday, 01-Jan-26 00:00:00 GMT',
+  '-1', '+0', '0.0', '0, 0', '99999999999999999999999999999999',
+])('does not retry malformed or unusable Retry-After %#', async header => {
+  vi.useFakeTimers({ now: new Date('2026-03-03T00:00:00Z') });
+  const request = vi.fn<typeof fetch>().mockResolvedValueOnce(throttled(header))
+    .mockResolvedValueOnce(completed());
+  const ask = createAssistant(openAI(env, request), read, '1');
+  const result = ask(body, '1', session);
+  await vi.advanceTimersByTimeAsync(10);
+  expect(await result).toEqual({ kind: 'assistant_busy' });
+  expect(request).toHaveBeenCalledTimes(1);
+  expect((await ask(body, '1', session)).kind).toBe('ok');
+  expect(request).toHaveBeenCalledTimes(2);
+  expect(JSON.parse(JSON.parse(String(request.mock.calls[1][1]?.body)).input).history).toEqual([]);
+});
+
+it.each(['0', '000', 'Sun, 01 Mar 2026 00:00:00 GMT'])('keeps bounded retries for valid zero/expired delays %#', async header => {
+  vi.useFakeTimers({ now: new Date('2026-03-03T00:00:00Z') });
+  const request = vi.fn<typeof fetch>().mockResolvedValueOnce(throttled(header))
+    .mockResolvedValueOnce(completed());
+  const ask = createAssistant(openAI(env, request), read, '1');
+  const result = ask(body, '1', session);
+  await vi.advanceTimersByTimeAsync(10);
+  expect((await result).kind).toBe('ok');
+  expect(request).toHaveBeenCalledTimes(2);
+});

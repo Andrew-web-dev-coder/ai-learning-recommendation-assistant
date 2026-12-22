@@ -50,7 +50,10 @@ function retryDelay(header: string | null) {
   // Accept IMF-fixdate only, not the loose numeric dates accepted by Date.parse.
   if (!/^[A-Z][a-z]{2}, \d{2} [A-Z][a-z]{2} \d{4} \d\d:\d\d:\d\d GMT$/.test(header)) return;
   const time = Date.parse(header);
-  if (Number.isFinite(time)) return Math.max(0, time - Date.now());
+  // Date.parse can normalize invalid calendar dates and ignore a wrong weekday.
+  if (Number.isFinite(time) && new Date(time).toUTCString() === header) {
+    return Math.max(0, time - Date.now());
+  }
 }
 
 async function readOutput(res: Response, key: string, signal: AbortSignal): Promise<AssistantOutcome> {
