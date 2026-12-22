@@ -27,7 +27,10 @@ export function contractDatabaseConfig() {
   };
 }
 
-export async function startContractEnvironment(context, { serveFrontend, writeLimit = 30, idTokenLifetime, onBackendLine, mockAssistant } = {}) {
+export async function startContractEnvironment(context, {
+  serveFrontend, writeLimit = 30, idTokenLifetime, onBackendLine, mockAssistant,
+  aiUserLimit = 12, aiIpLimit = 40, aiConcurrent = 10,
+} = {}) {
   const config = contractDatabaseConfig();
   const admin = new pg.Client({ ...config, database: 'postgres' });
   const database = 'contract_' + randomUUID().replaceAll('-', '');
@@ -124,6 +127,7 @@ export async function startContractEnvironment(context, { serveFrontend, writeLi
   // so its Node child exits before the disposable database is dropped.
   const appEnv = {
     AI_ASSISTANT_ENABLED: 'false',
+    AI_USER_LIMIT: String(aiUserLimit), AI_IP_LIMIT: String(aiIpLimit), AI_MAX_CONCURRENT: String(aiConcurrent),
     NODE_ENV: 'development', PORT: String(port),
     APP_ORIGIN: appOrigin, OIDC_ISSUER: oidc.issuer, OIDC_CLIENT_ID: clientId,
     OIDC_CLIENT_SECRET: clientSecret, SESSION_SECRET: randomBytes(32).toString('base64url'),
@@ -145,8 +149,11 @@ export async function startContractEnvironment(context, { serveFrontend, writeLi
     cwd: release || root,
     detached: Boolean(release),
     env: { ...process.env, ...appEnv },
-    stdio: ['ignore', 'pipe', 'pipe'],
+    stdio: mockAssistant ? ['ignore', 'pipe', 'pipe', 'ipc'] : ['ignore', 'pipe', 'pipe'],
   });
+  // Only the synthetic preloader reports counts. No test hooks in the production service.
+  let calls = 0;
+  server.on('message', count => { calls = count; });
   let exitStatus;
   let spawnError;
   serverClosed = new Promise(resolve => server.once('close', (code, signal) => {
@@ -183,7 +190,7 @@ export async function startContractEnvironment(context, { serveFrontend, writeLi
             await admin.query(`ALTER DATABASE "${database}" ALLOW_CONNECTIONS false`);
             await admin.query('SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname = $1', [database]);
           };
-          return { db, origin, database, appOrigin, disableDatabase };
+          return { db, origin, database, appOrigin, disableDatabase, providerCalls: () => calls };
         } else {
           await response.body?.cancel();
         }

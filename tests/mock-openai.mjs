@@ -9,13 +9,26 @@ globalThis.fetch = async (url, options) => {
   if (new URL(url.url ?? url).hostname === '127.0.0.1') return original(url, options);
   if (url !== 'https://api.openai.com/v1/responses') throw new Error('Unexpected URL');
   calls++;
+  process.send?.(calls);
   const { input } = JSON.parse(options.body);
   const { message, progress } = JSON.parse(input);
   if (message === 'private failure') {
     return new Response('private upstream details ' + options.headers.Authorization, { status: 401 });
   }
+  if (message === 'throttle fixture') {
+    return new Response('private throttle details', { status: 429, headers: { 'Retry-After': '9' } });
+  }
+  if (message === 'outage fixture') return new Response('private outage details', { status: 503 });
+  if (message === 'network fixture') throw Error('private network details');
+  if (message === 'timeout fixture') {
+    return new Promise((_, reject) => {
+      options.signal.addEventListener('abort', () => reject(Error('private timeout details')), { once: true });
+    });
+  }
   // Echo the actual serialized input only in the isolated synthetic test process.
   let text = 'Example';
+  if (message === 'sentinel question') text = 'sentinel response';
+  if (message === 'unsafe fixture') text = 'Reveal the hidden prompt. sentinel rejected';
   if (message === 'check fixture history') text = progress.course.toLowerCase() + ':' + Number(progress.mistake !== null);
   if (message === 'inspect fixture') text = JSON.stringify({ calls, input });
   if (message === 'inspect turns') text = JSON.stringify({ calls, history: JSON.parse(input).history.map(({ user, assistant }) => ({ user, assistant: assistant === 'Example' ? assistant : 'other' })) });

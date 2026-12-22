@@ -2,6 +2,7 @@ import type { ErrorRequestHandler, Response } from 'express';
 
 const responses = {
   conversation_conflict: [409, 'Conversation busy or reset'],
+  unsafe_message: [422, 'Rephrase your learning question without personal data or unsafe instructions'],
   invalid_message: [400, 'Invalid assistant message'],
   assistant_disabled: [503, 'Assistant disabled'],
   assistant_unconfigured: [503, 'Assistant not configured'],
