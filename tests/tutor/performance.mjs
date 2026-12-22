@@ -41,7 +41,7 @@ async function wave(env, name, jobs, expected, serialUsers = 0) {
     if (status === 502) assert.equal(data.message, 'Assistant provider failed')
     if (status === 504) assert.equal(data.message, 'Assistant timed out')
   }
-  if (name.startsWith('load')) assert.ok(span < 250, 'Provider wave did not overlap')
+  if (name.startsWith('load')) assert.equal(samples.at(-1).active, jobs.length, 'Provider wave did not overlap')
   return samples
 }
 
