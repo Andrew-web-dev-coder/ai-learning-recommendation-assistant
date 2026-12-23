@@ -9,7 +9,17 @@ import pg from 'pg'
 import { contractDatabaseConfig } from '../contract-environment.mjs'
 
 const script = 'tests/tutor/owner.mjs'
-for (const action of ['continue', 'SIGINT', 'SIGTERM', 'EOF', 'expire', 'stall', 'invalid']) {
+for (const action of [
+  'continue',
+  'SIGINT',
+  'SIGTERM',
+  'EOF',
+  'expire',
+  'stall',
+  'invalid',
+  'late',
+  'cleanup-error',
+]) {
   test(
     'rehearsal child releases backend, IPC, issuer, DB and role on ' + action,
     { timeout: 60000 },
@@ -22,7 +32,15 @@ for (const action of ['continue', 'SIGINT', 'SIGTERM', 'EOF', 'expire', 'stall',
         run,
         ['expire', 'stall', 'invalid'].includes(action) ? action : 'normal',
       ]
-      const child = fork(script, args, { silent: true })
+      const teardown = action === 'late' || action === 'cleanup-error'
+      const child = fork(script, args, {
+        silent: true,
+        ...(teardown && {
+          execArgv: ['--import', './tests/tutor/teardown-probe.mjs'],
+          env: { ...process.env, TEARDOWN_PROBE: action },
+        }),
+      })
+      const checkpoints = []
       t.after(() => {
         if (child.exitCode === null) child.kill('SIGKILL')
         rmSync(directory, { recursive: true, force: true })
@@ -36,10 +54,11 @@ for (const action of ['continue', 'SIGINT', 'SIGTERM', 'EOF', 'expire', 'stall',
       })
       child.stderr.resume()
       child.on('message', (message) => {
+        if (message.checkpoint) checkpoints.push(message.checkpoint)
         if (message.resources) resources = message.resources
         if (message.review || (inFlight && message.started === 10)) {
           triggered = performance.now()
-          if (action === 'continue') child.stdin.write('continue\n')
+          if (teardown || action === 'continue') child.stdin.write('continue\n')
           else if (action === 'EOF') child.stdin.end()
           else if (action !== 'expire' && action !== 'invalid')
             child.kill(action === 'stall' ? 'SIGTERM' : action)
@@ -50,11 +69,12 @@ for (const action of ['continue', 'SIGINT', 'SIGTERM', 'EOF', 'expire', 'stall',
       assert.equal(child.connected, false)
       assert.equal(code, action === 'continue' ? 0 : 1)
       const report = JSON.parse(output)
-      assert.equal(report.cleanupFailed, false)
+      assert.equal(report.cleanupFailed, action === 'cleanup-error')
+      if (teardown) assert.deepEqual(checkpoints, ['DATABASE', 'ROLE'])
       assert.equal(report.active, 0)
       assert.equal(report.peak, 10)
       assert.equal(report.stopped, action !== 'continue')
-      assert.equal(report.dispatched, action === 'continue' ? 11 : 10)
+      assert.equal(report.dispatched, teardown || action === 'continue' ? 11 : 10)
       assert.equal(report.unknown, inFlight ? 10 : 0)
       if (inFlight) {
         assert.equal(report.reservedTokens, 46080)
@@ -63,6 +83,7 @@ for (const action of ['continue', 'SIGINT', 'SIGTERM', 'EOF', 'expire', 'stall',
       const path = join(directory, run + '.jsonl')
       const evidence = readFileSync(path, 'utf8')
       assert.equal(JSON.parse(evidence.trim().split('\n').at(-1)).event, 'summary')
+      assert.deepEqual(JSON.parse(evidence.trim().split('\n').at(-1)), { event: 'summary', ...report })
       assert.doesNotMatch(evidence, /Example|cookie|fixture-only|question|Bearer|session/i)
       assert.throws(() => process.kill(resources.backend, 0), { code: 'ESRCH' })
       for (const url of [resources.origin, resources.issuer])

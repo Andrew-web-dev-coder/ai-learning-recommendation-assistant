@@ -140,14 +140,25 @@ try {
   controller.abort()
 } finally {
   report.clientPeak = peak(report.client)
-  terminal.close()
+  // Keep the abort listeners installed through resource release and journal flush.
+  // A stalled fixture must still leave a failed summary and a bounded exit.
+  let deadline
   try {
     if (cleanup) {
-      await cleanup()
-      await cleanup()
+      await Promise.race([
+        cleanup().then(() => cleanup()),
+        new Promise((_, reject) => {
+          deadline = setTimeout(() => {
+            report.cleanupTimedOut = true
+            reject(Error('Cleanup deadline exceeded'))
+          }, 15000)
+        }),
+      ])
     }
   } catch {
     cleanupFailed = true
+  } finally {
+    clearTimeout(deadline)
   }
   report.cleanupFailed = cleanupFailed
   try {
@@ -171,7 +182,10 @@ try {
     report.stopped = true
     report.evidenceFailed = true
   }
+  terminal.close()
   process.stdout.write(JSON.stringify(report) + '\n')
   if (!completed) process.exitCode = 1
   process.disconnect?.()
+  // Broken resources can retain handles even after a rejected cleanup.
+  if (cleanupFailed) setTimeout(() => process.exit(1), 1000).unref()
 }
