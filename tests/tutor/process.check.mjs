@@ -19,6 +19,9 @@ for (const action of [
   'invalid',
   'late',
   'cleanup-error',
+  'grace-release',
+  'grace-error',
+  'grace-stuck',
 ]) {
   test(
     'rehearsal child releases backend, IPC, issuer, DB and role on ' + action,
@@ -32,7 +35,8 @@ for (const action of [
         run,
         ['expire', 'stall', 'invalid'].includes(action) ? action : 'normal',
       ]
-      const teardown = action === 'late' || action === 'cleanup-error'
+      const grace = action.startsWith('grace-')
+      const teardown = grace || action === 'late' || action === 'cleanup-error'
       const child = fork(script, args, {
         silent: true,
         ...(teardown && {
@@ -53,7 +57,16 @@ for (const action of [
         output += data
       })
       child.stderr.resume()
-      child.on('message', (message) => {
+      let timeoutAt
+      child.on('message', async (message) => {
+        if (message.checkpoint === 'timeout') {
+          timeoutAt = performance.now()
+          for (const signal of ['SIGTERM', 'SIGINT', 'SIGTERM', 'SIGINT']) {
+            assert.ok(child.kill(signal))
+            await new Promise((resolve) => setImmediate(resolve))
+          }
+          child.send('release')
+        }
         if (message.checkpoint) checkpoints.push(message.checkpoint)
         if (message.resources) resources = message.resources
         if (message.review || (inFlight && message.started === 10)) {
@@ -65,12 +78,28 @@ for (const action of [
         }
       })
       const [code] = await once(child, 'close')
-      assert.ok(triggered && performance.now() - triggered < 5000, 'must reach checkpoint and exit promptly')
+      if (grace) {
+        assert.ok(timeoutAt - triggered >= 15000)
+        assert.ok(performance.now() - timeoutAt < 3000)
+      } else
+        assert.ok(
+          triggered && performance.now() - triggered < 5000,
+          'must reach checkpoint and exit promptly',
+        )
       assert.equal(child.connected, false)
       assert.equal(code, action === 'continue' ? 0 : 1)
       const report = JSON.parse(output)
-      assert.equal(report.cleanupFailed, action === 'cleanup-error')
-      if (teardown) assert.deepEqual(checkpoints, ['DATABASE', 'ROLE'])
+      assert.equal(report.cleanupFailed, grace || action === 'cleanup-error')
+      if (grace) {
+        assert.equal(report.cleanupTimedOut, true)
+        assert.equal(
+          report.cleanupStatus,
+          { 'grace-release': 'completed-in-grace', 'grace-error': 'rejected', 'grace-stuck': 'incomplete' }[
+            action
+          ],
+        )
+        assert.deepEqual(checkpoints, ['DATABASE', 'ROLE', 'timeout'])
+      } else if (teardown) assert.deepEqual(checkpoints, ['DATABASE', 'ROLE'])
       assert.equal(report.active, 0)
       assert.equal(report.peak, 10)
       assert.equal(report.stopped, action !== 'continue')
@@ -109,6 +138,8 @@ for (const action of [
       console.log(
         action,
         JSON.stringify({
+          cleanupStatus: report.cleanupStatus,
+          elapsed: Math.round(performance.now() - triggered),
           peak: report.peak,
           dispatched: report.dispatched,
           unknown: report.unknown,

@@ -19,6 +19,12 @@ if (
 // The OIDC fixture emits startup notices. Keep stdout machine readable.
 console.info = console.warn
 console.log = console.warn
+// This executable owns signal handling until process exit, independently of readline.
+const controller = new AbortController()
+const { signal } = controller
+const stop = () => controller.abort()
+process.on('SIGINT', stop)
+process.on('SIGTERM', stop)
 let file
 try {
   file = consume(resolve(directory), approval(run))
@@ -26,8 +32,6 @@ try {
   console.error('Simulation authorization rejected')
   process.exit(1)
 }
-const controller = new AbortController()
-const { signal } = controller
 const terminal = reviewer(controller)
 let cleanup,
   cleanupFailed = false,
@@ -140,26 +144,34 @@ try {
   controller.abort()
 } finally {
   report.clientPeak = peak(report.client)
-  // Keep the abort listeners installed through resource release and journal flush.
-  // A stalled fixture must still leave a failed summary and a bounded exit.
-  let deadline
-  try {
-    if (cleanup) {
-      await Promise.race([
-        cleanup().then(() => cleanup()),
-        new Promise((_, reject) => {
-          deadline = setTimeout(() => {
-            report.cleanupTimedOut = true
-            reject(Error('Cleanup deadline exceeded'))
-          }, 15000)
-        }),
-      ])
+  terminal.close()
+  // The soft deadline is durable failure evidence, not the end of cleanup.
+  // Keep observing the same operation until settlement or the original hard bound.
+  const hard = Promise.withResolvers()
+  const limit = setTimeout(() => hard.resolve('incomplete'), 16000)
+  const deadline = setTimeout(() => {
+    report.cleanupTimedOut = true
+    try {
+      record(file, { event: 'cleanup-timeout', stopped: true, cleanupFailed: true, cleanupStatus: 'pending' })
+    } catch {
+      report.evidenceFailed = true
     }
+  }, 15000)
+  try {
+    const release = async () => {
+      if (cleanup) {
+        await cleanup()
+        await cleanup()
+      }
+      return report.cleanupTimedOut ? 'completed-in-grace' : 'completed'
+    }
+    report.cleanupStatus = await Promise.race([release(), hard.promise])
   } catch {
-    cleanupFailed = true
+    report.cleanupStatus = 'rejected'
   } finally {
     clearTimeout(deadline)
   }
+  cleanupFailed = report.cleanupStatus !== 'completed'
   report.cleanupFailed = cleanupFailed
   try {
     const events = readFileSync(file, 'utf8')
@@ -182,10 +194,14 @@ try {
     report.stopped = true
     report.evidenceFailed = true
   }
-  terminal.close()
   process.stdout.write(JSON.stringify(report) + '\n')
   if (!completed) process.exitCode = 1
   process.disconnect?.()
-  // Broken resources can retain handles even after a rejected cleanup.
-  if (cleanupFailed) setTimeout(() => process.exit(1), 1000).unref()
+  if (report.cleanupStatus === 'incomplete') process.exit(1)
+  if (cleanupFailed) {
+    // A rejection can leave handles open. Never restart the grace clock after timeout.
+    limit.unref()
+    hard.promise.then(() => process.exit(1))
+    if (!report.cleanupTimedOut) setTimeout(() => process.exit(1), 1000).unref()
+  } else clearTimeout(limit)
 }

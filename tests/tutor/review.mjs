@@ -61,8 +61,6 @@ export function reviewer(controller, input = process.stdin, output = process.std
   const stop = () => controller.abort()
   terminal.on('SIGINT', stop)
   terminal.on('close', stop)
-  process.on('SIGINT', stop)
-  process.on('SIGTERM', stop)
   return {
     async ask(prompt, ms) {
       controller.signal.throwIfAborted()
@@ -75,8 +73,6 @@ export function reviewer(controller, input = process.stdin, output = process.std
       }
     },
     close() {
-      process.off('SIGINT', stop)
-      process.off('SIGTERM', stop)
       terminal.off('close', stop)
       terminal.close()
     },
