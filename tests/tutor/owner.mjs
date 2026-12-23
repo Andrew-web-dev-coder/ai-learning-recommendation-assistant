@@ -197,11 +197,13 @@ try {
   process.stdout.write(JSON.stringify(report) + '\n')
   if (!completed) process.exitCode = 1
   process.disconnect?.()
-  if (report.cleanupStatus === 'incomplete') process.exit(1)
-  if (cleanupFailed) {
-    // A rejection can leave handles open. Never restart the grace clock after timeout.
-    limit.unref()
-    hard.promise.then(() => process.exit(1))
-    if (!report.cleanupTimedOut) setTimeout(() => process.exit(1), 1000).unref()
-  } else clearTimeout(limit)
+  // After timeout, retain the referenced hard timer even if the last resource
+  // closes early. Otherwise natural Node shutdown can reset signal dispositions
+  // while the supervisor is still reacting to the final report.
+  if (report.cleanupTimedOut) {
+    await hard.promise
+    process.exit(1)
+  }
+  clearTimeout(limit)
+  if (cleanupFailed) setTimeout(() => process.exit(1), 1000).unref()
 }

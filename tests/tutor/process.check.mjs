@@ -53,8 +53,12 @@ for (const action of [
       let resources,
         triggered,
         output = ''
+      let signalledAfterReport = false
       child.stdout.on('data', (data) => {
         output += data
+        if (grace && action !== 'grace-stuck' && output.endsWith('\n')) {
+          signalledAfterReport = child.kill('SIGINT') && child.kill('SIGTERM')
+        }
       })
       child.stderr.resume()
       let timeoutAt
@@ -92,6 +96,7 @@ for (const action of [
       assert.equal(report.cleanupFailed, grace || action === 'cleanup-error')
       if (grace) {
         assert.equal(report.cleanupTimedOut, true)
+        assert.equal(signalledAfterReport, action !== 'grace-stuck')
         assert.equal(
           report.cleanupStatus,
           { 'grace-release': 'completed-in-grace', 'grace-error': 'rejected', 'grace-stuck': 'incomplete' }[
