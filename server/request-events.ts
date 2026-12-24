@@ -1,3 +1,4 @@
+import { monitor } from './usage.ts';
 import { randomUUID } from 'node:crypto';
 import { performance } from 'node:perf_hooks';
 import type { RequestHandler } from 'express';
@@ -19,6 +20,7 @@ export const routes = {
   courses: '/api/courses',
   topics: '/api/courses/:courseId/topics',
   exercises: '/api/courses/:courseId/exercises',
+  usage: '/api/monitoring/assistant',
   assistant: '/api/assistant',
   attempts: '/api/attempts',
   decision: '/api/recommendations/:recommendationId/decision',
@@ -31,6 +33,7 @@ export const routes = {
 } as const;
 
 const apiRoutes = [
+  ['GET', routes.usage],
   ['GET', routes.health],
   ['GET', routes.courses],
   ['GET', routes.topics],
@@ -56,6 +59,8 @@ export const observeRequest: RequestHandler = (req, res, next) => {
   const apiTemplate = apiRoutes.find(route => route.method === method && route.pattern.test(path))?.template;
   res.setHeader('X-Request-ID', requestId);
 
+  const trace = apiTemplate === routes.assistant && method === 'POST' ? { dispatches: 0 } : null;
+  if (trace) res.locals.trace = trace;
   res.once('close', () => {
     const status = res.headersSent ? res.statusCode : null;
     const failure = requestFailure(res);
@@ -66,13 +71,15 @@ export const observeRequest: RequestHandler = (req, res, next) => {
     const route = apiTemplate ?? (req.route?.path === routes.frontend ? routes.frontend
       : process.argv.includes('--serve-frontend') && /^\/assets(?:\/|$)/i.test(path) ? routes.assets
       : null);
+    const duration_ms = Math.round(performance.now() - started);
+    if (trace) monitor.record(trace, requestId, status, failure ?? (aborted ? 'request_aborted' : null), duration_ms);
     const line = JSON.stringify({
       severity,
       event,
       request_id: requestId,
       route,
       status,
-      duration_ms: Math.round(performance.now() - started),
+      duration_ms,
     });
     if (severity === 'error') console.error(line);
     else if (severity === 'warn') console.warn(line);

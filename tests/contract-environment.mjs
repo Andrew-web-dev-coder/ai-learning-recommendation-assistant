@@ -28,9 +28,10 @@ export function contractDatabaseConfig() {
 }
 
 export async function startContractEnvironment(context, {
-  serveFrontend, writeLimit = 30, idTokenLifetime, onBackendLine, mockAssistant, extraSubjects, onSample, trial,
+  monitorSubject, monitorEnvFile, serveFrontend, writeLimit = 30, idTokenLifetime, onBackendLine, mockAssistant, extraSubjects, onSample, trial,
   aiUserLimit = 12, aiIpLimit = 40, aiConcurrent = 10,
 } = {}) {
+  if (monitorEnvFile) assert(mockAssistant && !serveFrontend && !trial);
   const config = contractDatabaseConfig();
   const admin = new pg.Client({ ...config, database: 'postgres' });
   const database = 'contract_' + randomUUID().replaceAll('-', '');
@@ -144,6 +145,10 @@ export async function startContractEnvironment(context, {
   // npm start is the Azure entry point. Capture and terminate its process group
   // so its Node child exits before the disposable database is dropped.
   const appEnv = {
+    AI_MONITOR_ISSUER: oidc.issuer, AI_MONITOR_SUBJECT: monitorSubject ?? '',
+    AI_PRICE_MODEL: 'synthetic-tutor-v1', AI_PRICE_DATE: '2026-01-01',
+    AI_INPUT_CENTS_PER_MILLION: '100', AI_OUTPUT_CENTS_PER_MILLION: '200',
+    AI_ERROR_PERCENT: '20', AI_P95_MS: '10000',
     AI_ASSISTANT_ENABLED: 'false',
     TUTOR_SAMPLE: mockAssistant && onSample ? 'mock' : '',
     AI_USER_LIMIT: String(aiUserLimit), AI_IP_LIMIT: String(aiIpLimit), AI_MAX_CONCURRENT: String(aiConcurrent),
@@ -154,6 +159,13 @@ export async function startContractEnvironment(context, {
     DB_HOST: config.host, DB_PORT: String(config.port), DB_USER: runtime,
     DB_PASSWORD: runtimePassword, DB_NAME: database,
   };
+  if (mockAssistant) appEnv.OPENAI_MODEL = 'synthetic-tutor-v1';
+  if (monitorEnvFile) {
+    // Omit both inherited and fixture values from the child. Only the app loads the file.
+    appEnv.DOTENV_CONFIG_PATH = monitorEnvFile;
+    for (const key of ['OPENAI_MODEL', 'AI_PRICE_MODEL', 'AI_PRICE_DATE', 'AI_INPUT_CENTS_PER_MILLION',
+      'AI_OUTPUT_CENTS_PER_MILLION', 'AI_ERROR_PERCENT', 'AI_P95_MS']) appEnv[key] = undefined;
+  }
   // Linux test runners share the loopback fixtures with the container. No port
   // is published and the synthetic provider is never included in the image.
   const dockerArgs = image && [

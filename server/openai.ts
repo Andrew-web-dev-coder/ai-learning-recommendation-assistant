@@ -1,3 +1,4 @@
+import type { Trace } from './usage.ts';
 import { setTimeout as delay } from 'node:timers/promises';
 import { untilAborted } from './abort.ts';
 import type { AssistantOutcome, AssistantResponse, LlmProvider } from './assistant-service.ts';
@@ -56,7 +57,7 @@ function retryDelay(header: string | null) {
   }
 }
 
-async function readOutput(res: Response, key: string, signal: AbortSignal): Promise<AssistantOutcome> {
+async function readOutput(res: Response, key: string, signal: AbortSignal, trace?: Trace): Promise<AssistantOutcome> {
   const invalid = { kind: 'assistant_invalid_response' } as const;
   if (!res.body) return invalid;
   const reader = res.body.getReader();
@@ -77,7 +78,9 @@ async function readOutput(res: Response, key: string, signal: AbortSignal): Prom
       offset += value.length;
     }
     try {
-      return parse(JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(bytes.subarray(0, offset))), key);
+      const data = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(bytes.subarray(0, offset)));
+      if (trace && record(data)) trace.usage = usage(data.usage);
+      return parse(data, key);
     } catch {
       return invalid;
     }
@@ -97,7 +100,7 @@ export function openAI(env: NodeJS.ProcessEnv, request = fetch):
       !timeout || !maxTokens) return 'assistant_unconfigured';
 
   return {
-    async generate({ message, instructions, signal: parent }) {
+    async generate({ message, instructions, signal: parent }, trace) {
       const timer = new AbortController();
       const deadline = performance.now() + timeout;
       const alarm = setTimeout(() => timer.abort(), timeout);
@@ -107,13 +110,14 @@ export function openAI(env: NodeJS.ProcessEnv, request = fetch):
           for (let attempt = 0; ; attempt++) {
             signal.throwIfAborted();
             if (performance.now() >= deadline) return { kind: 'assistant_timeout' };
+            if (trace) trace.dispatches++;
             const res = await request('https://api.openai.com/v1/responses', {
               method: 'POST', signal, redirect: 'error',
               headers: { Authorization: 'Bearer ' + key, 'Content-Type': 'application/json' },
               // Responses treats a string input as a user message. Never promote it to instructions.
               body: JSON.stringify({ model, instructions, input: message, max_output_tokens: maxTokens, store: false }),
             });
-            if (res.ok && !signal.aborted) return readOutput(res, key, signal);
+            if (res.ok && !signal.aborted) return readOutput(res, key, signal, trace);
             void res.body?.cancel().catch(() => {});
             signal.throwIfAborted();
             if (res.status === 401 || res.status === 403) return { kind: 'assistant_auth_failed' };
