@@ -2,6 +2,21 @@
 
 React and TypeScript, Express, PostgreSQL and deterministic recommendations support introductory Python and Lithuanian grammar exercises. The synthetic assessment demo requires individual assessor sign-in. Production hosting is tracked separately.
 
+## Stage 4 · AI assistant review
+
+Start with the [assessment matrix](docs/api/ASSESSMENT.md) for all minimum, advanced, deduction and Office items. [Learner guide and technical walkthrough](docs/api/REVIEW.md) · [Unsent handoff and access checks](docs/api/HANDOFF.md). Production URL and live sign-in await AND-36. Use synthetic data only.
+
+| Criterion | Implementation | How to verify offline |
+|---|---|---|
+| Beginner tutoring for Python and Lithuanian | [Course chat](src/features/learning/Tutor.tsx) alongside [deterministic grading](server/assessment.ts) | [Learner journeys](tests/e2e/learning.e2e.mjs) and [chat tests](tests/e2e/tutor.e2e.mjs) via `npm run test:e2e` |
+| Architecture, model and adaptive progress | [Flow and selection](docs/api/REVIEW.md#architecture) · [context query](server/assistant-context.ts) | Compare no history, an error and a successful retry in [service tests](server/assistant-service.test.ts) |
+| Prompt engineering | [Two model templates](server/assistant-prompt.ts) plus [deterministic next](server/assistant-service.ts). Third model prompt missing | [Annotated instructions](docs/api/REVIEW.md#prompt-contract) and `npm test -- server/assistant-service.test.ts` |
+| Authenticated API, privacy and limitations | [Contract](docs/api/openapi.json) · [guards](docs/api/ASSISTANT.md) | [HTTP suite](tests/api.contract.mjs) via `npm run test:contract` |
+| Dialogues, incorrect requests and timing | [D01–D16](docs/api/TUTOR_EVALUATION.md#observed-mock-dialogues) and [additional cases](docs/api/REVIEW.md#dialogue-evidence) | `npm run test:tutor` with mocks. Quality and hosted performance await AND-38 |
+| Advanced monitoring | [Protected aggregates, estimates and alerts](docs/api/MONITORING.md) | `npm test -- server/usage.test.ts --reporter=verbose` and [post-merge findings](docs/api/REVIEW.md#monitoring-evidence) |
+
+Use the [disposable database instructions](docs/frontend/TESTING.md#run-locally) for HTTP, tutor and browser tests. Keep the paid runner disabled.
+
 ## Start here
 
 - [Frontend architecture, routes, and hosting](docs/frontend/ARCHITECTURE.md)
