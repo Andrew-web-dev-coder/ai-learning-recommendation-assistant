@@ -233,7 +233,15 @@ export async function configureAccess(app: Express) {
     limiter(rateLimitSetting('AI_IP_LIMIT', 40)),
     limiter(rateLimitSetting('AI_USER_LIMIT', 12), (_req, res) => res.locals.learnerId));
 
-  app.all(routes.assistant, (req, res, next) => {
+  app.get(routes.usage, (req, res, next) => {
+    if (issuerId !== process.env.AI_MONITOR_ISSUER ||
+        req.session.assessor!.subject !== process.env.AI_MONITOR_SUBJECT) {
+      return sendHttpError(res, 'monitoring_forbidden');
+    }
+    next();
+  });
+
+  app.all([routes.assistant, routes.usage], (req, res, next) => {
     const { subject, marker, expires } = req.session.assessor!;
     const supplied = req.get('X-Session-Marker');
     if ((supplied !== undefined || (req.method === 'POST' && req.get('X-Conversation') !== undefined)) &&

@@ -1,3 +1,4 @@
+import type { Trace } from './usage.ts';
 import { untilAborted } from './abort.ts';
 import { unsafeContent, validText } from './assistant-safety.ts';
 import { beginTurn, type Session } from './conversations.ts';
@@ -21,7 +22,7 @@ export type AssistantOutcome = { kind: 'ok'; response: AssistantResponse } | {
 };
 
 export interface LlmProvider {
-  generate(request: AssistantRequest): Promise<AssistantOutcome>;
+  generate(request: AssistantRequest, trace?: Trace): Promise<AssistantOutcome>;
 }
 
 export type Recommendation = { topic_id: string; title: string };
@@ -55,7 +56,7 @@ export function createAssistant(provider: LlmProvider | 'assistant_disabled' | '
   const limit = Number(concurrency);
   let running = 0;
   return async (body: unknown, learnerId?: string, session?: Session,
-    access?: { signal: AbortSignal; authorized: () => Promise<boolean> }) => {
+    access?: { signal: AbortSignal; authorized: () => Promise<boolean> }, trace?: Trace) => {
     const invalid = { kind: 'invalid_message' } as const;
     if (!body || typeof body !== 'object' || Array.isArray(body) ||
         Object.keys(body).some(key => !['message', 'scenario', 'topic_id'].includes(key))) return invalid;
@@ -79,6 +80,10 @@ export function createAssistant(provider: LlmProvider | 'assistant_disabled' | '
       if (id && !progress) return invalid;
       if (access && !await untilAborted(signal, access.authorized)) return { kind: 'sign_in_required' } as const;
       if (signal.aborted || (chat && !chat.active())) return conflict;
+      if (trace && progress && typeof id === 'string') {
+        trace.course = progress.course;
+        trace.topic = id;
+      }
       const latest = progress?.attempts[0];
       const recommendation = latest?.correct === false ? latest.review : null;
       if (scenario === 'next') {
@@ -93,7 +98,7 @@ export function createAssistant(provider: LlmProvider | 'assistant_disabled' | '
       running++;
       let result: AssistantOutcome;
       try {
-        result = await untilAborted(signal, () => provider.generate({ ...request, signal }));
+        result = await untilAborted(signal, () => provider.generate({ ...request, signal }, trace));
       } finally {
         running--;
       }

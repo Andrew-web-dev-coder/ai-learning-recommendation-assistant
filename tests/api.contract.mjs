@@ -1066,13 +1066,22 @@ test('Assistant provider failures preserve history, expose safe retry hints and 
     events.set(response.headers.get('X-Request-ID'), event);
   }
   assert.deepEqual(await inspect(), { calls: 7, history: [{ user: 'sentinel question', assistant: 'other' }] });
-  for (let i = 0; i < 50 && !lines.some(line => line.includes('assistant_timeout')); i++) await delay(20);
+  for (let i = 0; i < 50 && !lines.some(line => line.includes('"event":"assistant_timeout"')); i++) await delay(20);
   const log = lines.join('\n');
   for (const value of [...Object.values(chat), 'sentinel', 'private', 'fixture', 'Bearer', 'developer instructions',
     'demo-assessor', 'Error:', 'inspect turns', 'Authorization', 'Cookie']) {
     assert.ok(!log.includes(value), 'sensitive data in backend output');
   }
   assert.equal(events.size, 7);
+  const samples = lines.filter(line => line.startsWith('{"event":"assistant_usage"')).map(line => JSON.parse(line));
+  for (const [id, event] of events) {
+    const row = samples.find(item => item.correlation_id === id);
+    assert.equal(row.error, event === 'request_completed' ? null : event);
+    assert.equal(row.dispatches, event === 'unsafe_message' ? 0 : 1);
+    assert.equal(row.usage, event === 'unsafe_message' ? 'not_applicable' :
+      ['request_completed', 'assistant_invalid_response'].includes(event) ? 'known' : 'unknown');
+    if (row.dispatches) assert.match(row.topic, /^[1-9]\d*$/);
+  }
   for (const line of lines.filter(line => line.startsWith('{'))) {
     const entry = JSON.parse(line);
     if (!events.has(entry.request_id)) continue;
@@ -1082,4 +1091,44 @@ test('Assistant provider failures preserve history, expose safe retry hints and 
     events.delete(entry.request_id);
   }
   assert.equal(events.size, 0);
+});
+
+test('Monitoring requires a designated active assessor and counts concurrent mock turns', async t => {
+  const lines = [];
+  const { origin, db } = await startContractEnvironment(t, {
+    mockAssistant: true, monitorSubject: 'demo-assessor', onBackendLine: line => lines.push(line),
+  });
+  const url = origin + '/api/monitoring/assistant';
+  const view = (cookie = '') => fetch(url, { headers: { Cookie: cookie, 'X-Role': 'admin' } });
+  assert.equal((await view()).status, 401);
+  const learner = await signIn(origin, 'second-assessor');
+  assert.equal((await view(learner.cookie)).status, 403);
+  const { cookie } = await signIn(origin);
+  const responses = await Promise.all(['private failure', 'sentinel question', 'another question'].map(message =>
+    fetch(origin + '/api/assistant', {
+      method: 'POST', headers: { Cookie: learner.cookie, Origin: origin, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ message }),
+    })));
+  assert.deepEqual(responses.map(r => r.status), [502, 200, 200]);
+  const response = await view(cookie);
+  assert.equal(response.status, 200);
+  assert.equal(response.headers.get('Cache-Control'), 'no-store');
+  const summary = await response.json();
+  assert.deepEqual([summary.total, summary.failed, summary.successful, summary.dispatches, summary.unknown_usage,
+    summary.input_tokens, summary.output_tokens, summary.estimated_cost, summary.alerts],
+    [3, 1, 2, 3, 1, 4, 2, 0.000008, ['error_rate']]);
+  assert.doesNotMatch(JSON.stringify(summary), /private|sentinel|assessor|correlation_id/);
+  console.log('Synthetic monitoring snapshot', JSON.stringify(summary));
+  const usage = () => lines.filter(line => line.startsWith('{"event":"assistant_usage"')).map(line => JSON.parse(line));
+  for (let i = 0; i < 50 && usage().length < 3; i++) await delay(20);
+  assert.equal(usage().length, 3);
+  for (const r of responses) {
+    const row = usage().find(x => x.correlation_id === r.headers.get('X-Request-ID'));
+    assert.equal(row.status, r.status);
+    assert.equal(row.error, r.ok ? null : 'assistant_auth_failed');
+    assert.equal(row.estimated_cost, r.ok ? 0.000004 : null);
+  }
+  assert.doesNotMatch(lines.join(''), /private|sentinel|fixture-provider-key|Bearer|another question/);
+  await db.query("UPDATE assessor_identities SET revoked_at = now() WHERE subject = 'demo-assessor'");
+  assert.equal((await view(cookie)).status, 401);
 });

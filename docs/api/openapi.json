@@ -1225,6 +1225,18 @@
         }
       }
     },
+    "/api/monitoring/assistant": {
+      "get": {
+        "operationId": "assistantUsage",
+        "summary": "Last 1000 assistant POST completions on this process for the designated assessor only",
+        "responses": {
+          "200": { "description": "Known token and USD estimate subtotals, failure fraction, latency in milliseconds, popularity and alerts. See docs/api/MONITORING.md.", "content": { "application/json": { "schema": { "type": "object" } } } },
+          "401": { "description": "Active sign-in required" },
+          "403": { "description": "Monitoring access denied" },
+          "429": { "description": "Rate limit reached" }
+        }
+      }
+    },
     "/api/assistant": {
       "patch": {
         "operationId": "resetAssistant",

@@ -21,6 +21,7 @@ const responses = {
   oidc_callback_rejected: [401, 'Sign-in failed'],
   sign_in_required: [401, 'Sign-in required'],
   invalid_origin: [403, 'Invalid request origin'],
+  monitoring_forbidden: [403, 'Monitoring access denied'],
   learner_mismatch: [403, 'Learner does not match signed-in assessor'],
   route_not_found: [404, 'Route not found'],
   course_missing: [404, 'Course not found'],
