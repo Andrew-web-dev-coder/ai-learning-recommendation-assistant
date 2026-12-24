@@ -1,3 +1,5 @@
+// Load file settings before any imported service snapshots process.env.
+import 'dotenv/config';
 import { monitor } from './usage.ts';
 import { resetConversation } from './conversations.ts';
 import { readContext } from './assistant-context.ts';

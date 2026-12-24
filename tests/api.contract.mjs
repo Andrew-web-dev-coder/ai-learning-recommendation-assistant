@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict';
 import { setTimeout as delay } from 'node:timers/promises';
-import { readFile } from 'node:fs/promises';
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { test } from 'node:test';
 import validatorModule from 'openapi-response-validator';
 import { signIn } from './oidc-login.mjs';
@@ -1093,6 +1095,8 @@ test('Assistant provider failures preserve history, expose safe retry hints and 
   assert.equal(events.size, 0);
 });
 
+const usageOperation = spec.paths['/api/monitoring/assistant'].get;
+
 test('Monitoring requires a designated active assessor and counts concurrent mock turns', async t => {
   const lines = [];
   const { origin, db } = await startContractEnvironment(t, {
@@ -1100,9 +1104,14 @@ test('Monitoring requires a designated active assessor and counts concurrent moc
   });
   const url = origin + '/api/monitoring/assistant';
   const view = (cookie = '') => fetch(url, { headers: { Cookie: cookie, 'X-Role': 'admin' } });
-  assert.equal((await view()).status, 401);
+  const denied = async (cookie, status) => {
+    const response = await view(cookie);
+    assert.equal(response.status, status);
+    validateResponse(usageOperation, status, 'application/json', await response.json());
+  };
+  await denied('', 401);
   const learner = await signIn(origin, 'second-assessor');
-  assert.equal((await view(learner.cookie)).status, 403);
+  await denied(learner.cookie, 403);
   const { cookie } = await signIn(origin);
   const responses = await Promise.all(['private failure', 'sentinel question', 'another question'].map(message =>
     fetch(origin + '/api/assistant', {
@@ -1114,6 +1123,7 @@ test('Monitoring requires a designated active assessor and counts concurrent moc
   assert.equal(response.status, 200);
   assert.equal(response.headers.get('Cache-Control'), 'no-store');
   const summary = await response.json();
+  validateResponse(usageOperation, 200, 'application/json', summary);
   assert.deepEqual([summary.total, summary.failed, summary.successful, summary.dispatches, summary.unknown_usage,
     summary.input_tokens, summary.output_tokens, summary.estimated_cost, summary.alerts],
     [3, 1, 2, 3, 1, 4, 2, 0.000008, ['error_rate']]);
@@ -1130,5 +1140,54 @@ test('Monitoring requires a designated active assessor and counts concurrent moc
   }
   assert.doesNotMatch(lines.join(''), /private|sentinel|fixture-provider-key|Bearer|another question/);
   await db.query("UPDATE assessor_identities SET revoked_at = now() WHERE subject = 'demo-assessor'");
-  assert.equal((await view(cookie)).status, 401);
+  await denied(cookie, 401);
 });
+
+for (const pricing of ['valid', 'missing', 'invalid']) {
+  test(`Monitoring reads temporary .env at startup with ${pricing} pricing`, async t => {
+    const directory = await mkdtemp(join(tmpdir(), 'monitoring-'));
+    t.after(() => rm(directory, { recursive: true, force: true }));
+    const monitorEnvFile = join(directory, '.env');
+    const settings = ['OPENAI_MODEL=gpt-4.1-mini', 'AI_ERROR_PERCENT=82', 'AI_P95_MS=4321'];
+    if (pricing !== 'missing') {
+      settings.push('AI_PRICE_MODEL=gpt-4.1-mini', 'AI_PRICE_DATE=2026-03-04',
+        'AI_INPUT_CENTS_PER_MILLION=37', 'AI_OUTPUT_CENTS_PER_MILLION=' + (pricing === 'valid' ? '89' : '-1'));
+    }
+    await writeFile(monitorEnvFile, settings.join('\n') + '\n');
+    const { origin, db } = await startContractEnvironment(t, {
+      mockAssistant: true, monitorSubject: 'demo-assessor', monitorEnvFile,
+    });
+    const { cookie } = await signIn(origin);
+    const snapshot = async () => {
+      const response = await fetch(origin + '/api/monitoring/assistant', { headers: { Cookie: cookie } });
+      assert.equal(response.status, 200);
+      const data = await response.json();
+      validateResponse(usageOperation, 200, 'application/json', data);
+      return data;
+    };
+    const empty = await snapshot();
+    assert.equal(empty.total, 0);
+    assert.equal(empty.estimated_cost, null);
+    const { rows: [{ topic_id }] } = await db.query('SELECT topic_id FROM topics ORDER BY topic_id LIMIT 1');
+    const turn = await fetch(origin + '/api/assistant', {
+      method: 'POST', headers: { Cookie: cookie, Origin: origin, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ message: 'A hint please', topic_id }),
+    });
+    assert.equal(turn.status, 200);
+    await turn.json();
+    const data = await snapshot();
+    assert.equal(data.model, 'gpt-4.1-mini');
+    assert.deepEqual(data.thresholds, { error_percent: 82, p95_ms: 4321 });
+    assert.deepEqual([data.known_usage, data.input_tokens, data.output_tokens], [1, 2, 1]);
+    assert.deepEqual(data.topics, [{ id: topic_id, requests: 1 }]);
+    assert.equal(data.courses.length, 1);
+    const priced = pricing === 'valid';
+    assert.equal(data.price_date, priced ? '2026-03-04' : null);
+    assert.equal(data.priced_requests, priced ? 1 : 0);
+    assert.equal(data.estimated_cost, priced ? 0.00000163 : null);
+    for (const invalid of [{}, { ...data, estimated_cost: '0' }, { ...data, thresholds: {} },
+      { ...data, topics: [{ id: 1, requests: 1 }] }, { ...data, transcript: 'forbidden' }]) {
+      assert.throws(() => validateResponse(usageOperation, 200, 'application/json', invalid), assert.AssertionError);
+    }
+  });
+}

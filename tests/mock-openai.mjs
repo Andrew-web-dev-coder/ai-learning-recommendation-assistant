@@ -1,6 +1,6 @@
 // Preloaded only in the isolated contract server. Never forward provider requests.
 Object.assign(process.env, {
-  AI_ASSISTANT_ENABLED: 'true', OPENAI_API_KEY: 'fixture-provider-key', OPENAI_MODEL: 'synthetic-tutor-v1',
+  AI_ASSISTANT_ENABLED: 'true', OPENAI_API_KEY: 'fixture-provider-key',
   AI_REQUEST_TIMEOUT_MS: '2000', AI_MAX_OUTPUT_TOKENS: '128',
 });
 let calls = 0;
