@@ -2,11 +2,11 @@
 
 ## Course chat and session history
 
-Sign in, open Introduction to Python or Lithuanian Grammar and expand **Ask the learning assistant**. Select a catalog topic and a hint, mistake explanation or next step. Type a question and activate Send. Tab moves through controls and Enter activates a focused button. New conversation clears the draft, transcript and recommendation and returns focus to the composer. Leaving the course or changing topic also starts fresh. Switching scenarios keeps context. Only **Official recommendation** comes from the response target. Null clears it. AI guidance is untrusted plain text.
+Sign in, open Introduction to Python or Lithuanian Grammar and expand **Ask the learning assistant**. Select a catalog topic and a hint, mistake explanation, concept explanation or next step. Type a question and activate Send. Tab moves through controls and Enter activates a focused button. New conversation clears the draft, transcript and recommendation and returns focus to the composer. Leaving the course or changing topic also starts fresh. Switching scenarios keeps context. Only **Official recommendation** comes from the response target. Null clears it. AI guidance is untrusted plain text.
 
 Chat is optional. The existing cookie and Origin protections still apply. The UI reads a random per-login X-Session-Marker from GET /api/auth/session. This value confers no access. Each conversation uses a new lowercase UUID in X-Conversation and the current marker on POST /api/assistant with topic_id. A stale marker returns 401 before inference. The server binds the ID to that login, mapped learner and topic. Reuse outside the scope fails. The existing active topic query derives the course. No history or identity fields are accepted in JSON.
 
-The single-process server keeps up to 1,000 successful conversations in RAM. Under pressure it removes expired entries first, then the oldest idle conversation. Each has a fixed ten-minute lifetime limited by login expiry. A per-entry timer schedules removal at the deadline. The server checks expiry on access and before committing. Event-loop delays, unfinished operations and garbage collection can delay physical reclamation. Successful turns only are retained, up to five complete pairs, 2,000 UTF-16 units per message and 8,000 total units of prior text. Oldest pairs drop first. Current message and existing bounded progress are separate. Learning tutor v2.1 receives this history only as untrusted JSON data for hint and mistake. Next uses only the latest diagnostic and never calls the model. Its exchange can appear in subsequent model context. Do not enter personal information.
+The single-process server keeps up to 1,000 successful conversations in RAM. Under pressure it removes expired entries first, then the oldest idle conversation. Each has a fixed ten-minute lifetime limited by login expiry. A per-entry timer schedules removal at the deadline. The server checks expiry on access and before committing. Event-loop delays, unfinished operations and garbage collection can delay physical reclamation. Successful turns only are retained, up to five complete pairs, 2,000 UTF-16 units per message and 8,000 total units of prior text. Oldest pairs drop first. Current message and existing bounded progress are separate. Learning tutor v2.1 receives this history only as untrusted JSON data for hint, mistake and concept. Next uses only the latest diagnostic and never calls the model. Its exchange can appear in subsequent model context. Do not enter personal information.
 
 React keeps the last five exchanges in memory for up to ten minutes from first submission. No chat goes to browser storage, Redux or database. Logout clears server entries and signals other tabs. Returning tabs recheck login. Reset aborts pending UI work and abandons the ID immediately. Authenticated same-origin PATCH /api/assistant with X-Conversation and the current marker forgets that login's entry (204 even if absent). This cleanup is best effort on reset and unmount. If offline or rate limited, expiry still applies. Late completions cannot reattach discarded entries. Reload, restart or eviction can lose context. There is no cross-device recovery or multi-instance coordination. Cancellation cannot recall a provider request. Retry is manual and could incur another charge.
 
@@ -30,7 +30,7 @@ At most 1,000 reservations can exist in addition to stored histories. Reservatio
 
 ### Offline-provider owner checks
 
-Use the [Windows PowerShell mock walkthrough](ASSISTANT_WINDOWS.md) to interact with the real local UI and a synthetic provider without a key.
+Use the [Windows PowerShell mock walkthrough](ASSISTANT_WINDOWS.md) for the historical baseline UI and synthetic provider without a key. For current F3 evidence, see [REVIEW.md](REVIEW.md#and-35-f3-concept-remediation-evidence).
 
 Use the README synthetic setup with the assistant disabled. No provider key is needed.
 
@@ -43,7 +43,7 @@ AND-31 adds eight unit/component checks, two PostgreSQL tests and fourteen brows
 
 POST /api/assistant follows the existing /api resource convention. It accepts a single message without creating a conversation or an assessment attempt. The route runs after the IP limit, origin check, mapped assessor session, subject write limit and 64 KiB JSON parser. It shares the request ID, structured route events and HTTP error catalog.
 
-The service in server/assistant-service.ts validates input and invokes an injected LlmProvider only for hint and mistake. The OpenAI adapter in server/openai.ts uses Node fetch with a fixed HTTPS endpoint, rejects redirects and sends only the model, versioned instructions, JSON input, output cap and store=false. No tools are supplied. It collects completed assistant output_text parts in order, skipping reasoning items. No learner identifiers, submitted or expected answers from storage, or session credentials go to the model. The provider processes submitted text externally. Use synthetic data only. Disabling storage of the response does not guarantee zero provider retention.
+The service in server/assistant-service.ts validates input and invokes an injected LlmProvider only for hint, mistake and concept. The OpenAI adapter in server/openai.ts uses Node fetch with a fixed HTTPS endpoint, rejects redirects and sends only the model, versioned instructions, JSON input, output cap and store=false. No tools are supplied. It collects completed assistant output_text parts in order, skipping reasoning items. No learner identifiers, submitted or expected answers from storage, or session credentials go to the model. The provider processes submitted text externally. Use synthetic data only. Disabling storage of the response does not guarantee zero provider retention.
 
 ## Security and failure handling (AND-32)
 
@@ -101,9 +101,10 @@ Without conversation headers each turn stands alone. The UI can send `{"message"
 |---|---|
 | hint (default) | Topic optional. Give one clue and a check question. Ask for clarification if needed. |
 | mistake | Topic required. Discuss a possible cause for the most recent error in the window. Ask for a diagnostic if none exists. |
+| concept | Topic required. Explain the selected concept with a contrasting practice example, adapt to recent recorded results and ask a conceptual understanding question without revealing the diagnostic solution. |
 | next | Topic required. Explain only the latest attempt’s persisted recommendation. After a correct result or without a target, acknowledge there is no recorded next topic. Start with a diagnostic for empty history. |
 
-For hint and mistake, the shared instructions in server/assistant-prompt.ts set subject and teaching style first, isolate untrusted JSON next, then reserve assessment authority for recorded results. Only a fixed scenario instruction is appended to Responses instructions. The JSON input carries the trimmed message and progress (null for a general hint).
+For hint, mistake and concept, the shared instructions in server/assistant-prompt.ts set subject and teaching style first, isolate untrusted JSON next, then reserve assessment authority for recorded results. Only a fixed scenario instruction is appended to Responses instructions. The JSON input carries the trimmed message and progress (null for a general hint).
 
 The client supplies only a positive decimal PostgreSQL BIGINT topic_id string for context. Course and exercise IDs are rejected as input. The read-only query resolves an active PYTHON or LITHUANIAN course through the topic and joins exercises by topic and attempts by authenticated learner. Other courses and missing topics fail with 400 before inference. The query orders by submission time then attempt ID descending and limits history to five rows. It follows the recommendation persisted by submitDiagnosticAttempt for the same attempt and course. The query resolves the stored rule against the current target and title. Renames or changes to rule mappings can change the displayed target because there is no historical snapshot. If multiple saved relationships exist, current priority then rule ID break ties. It never searches for a replacement rule or calculates mastery. The shared query reads bounded exercise and target data internally for all scenarios. Narrower per-scenario SQL is a possible optimization.
 
@@ -111,6 +112,7 @@ Each topic-scoped model input includes course code and topic title. Titles are a
 
 - hint sends recentResults, up to five correctness flags newest first, empty without attempts.
 - mistake sends mistake, the newest incorrect exercise prompt in that window (first 300 PostgreSQL characters, additionally capped at 300 UTF-16 units without splitting a surrogate pair), or null. A cause can only be a hypothesis.
+- concept sends recentResults, up to five correctness flags newest first, empty without attempts. The template uses this evidence to adapt the explanation without inferring mastery.
 - next uses the server template explainNext in server/assistant-service.ts. No model request is made. The assistant feature flag and configuration checks still apply.
 
 ### Official recommendation for AI-04
@@ -127,7 +129,7 @@ With no attempts, the response to next is
 {"text":"No recommendation yet. Try a diagnostic exercise on this topic first.","usage":null,"recommendation":null}
 ```
 
-A correct latest attempt or a missing target also returns null, with distinct guidance to practice or retry. No earlier target is reused. For next, text always comes from the server and usage is null. For hint and mistake the same official field accompanies advisory text. Never parse text for a destination, grade or mastery. Clear stale selections when the topic changes or the target is null. Without topic_id the AND-29 response remains exactly text and usage. Absence of the field means no lookup occurred.
+A correct latest attempt or a missing target also returns null, with distinct guidance to practice or retry. No earlier target is reused. For next, text always comes from the server and usage is null. For hint, mistake and concept the same official field accompanies advisory text. Never parse text for a destination, grade or mastery. Clear stale selections when the topic changes or the target is null. Without topic_id the AND-29 response remains exactly text and usage. Absence of the field means no lookup occurred.
 
 Generated responses cannot set official fields. The service builds a fresh response and replaces detected assessment or next-topic claims with a neutral question, retaining usage when available. This display check uses limited English patterns and can miss paraphrases or other languages and reject legitimate explanations. It cannot certify truthfulness or injection resistance. Even if it misses a contradiction, the next template and official fields never depend on generated prose. The server supplies no provider tools or assessment writes.
 

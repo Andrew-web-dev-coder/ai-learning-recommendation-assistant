@@ -216,6 +216,7 @@ function Conversation({ topic }: { topic: Topic }) {
         >
           <option value="hint">Give me a hint</option>
           <option value="mistake">Explain a mistake</option>
+          <option value="concept">Explain a concept</option>
           <option value="next">What should I study next?</option>
         </select>
       </label>

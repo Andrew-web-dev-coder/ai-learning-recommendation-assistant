@@ -1304,15 +1304,15 @@
                   },
                   {
                     "required": ["scenario", "topic_id"],
-                    "properties": { "scenario": { "enum": ["mistake", "next"] } }
+                    "properties": { "scenario": { "enum": ["mistake", "concept", "next"] } }
                   }
                 ],
                 "properties": {
                   "scenario": {
                     "type": "string",
-                    "enum": ["hint", "mistake", "next"],
+                    "enum": ["hint", "mistake", "concept", "next"],
                     "default": "hint",
-                    "description": "mistake and next require topic_id."
+                    "description": "mistake, concept and next require topic_id."
                   },
                   "topic_id": {
                     "type": "string",

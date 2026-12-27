@@ -30,7 +30,7 @@ it.each([
   const generate = vi.fn();
   const lookup = vi.fn();
   const ask = createAssistant({ generate }, lookup);
-  for (const scenario of ['hint', 'mistake', 'next']) {
+  for (const scenario of ['hint', 'mistake', 'concept', 'next']) {
     expect(await ask({ ...body, message, scenario }, '1', session)).toEqual({ kind: 'unsafe_message' });
   }
   expect(lookup).not.toHaveBeenCalled();
@@ -246,7 +246,7 @@ it('rejects invisible-only learner messages without lookup or generation and pre
   const ask = createAssistant({ generate }, lookup, '1');
   expect((await ask(body, '1', session)).kind).toBe('ok');
   for (const message of invisibleMessages) {
-    for (const scenario of ['hint', 'mistake', 'next']) {
+    for (const scenario of ['hint', 'mistake', 'concept', 'next']) {
       expect(await ask({ ...body, message, scenario }, '1', session)).toEqual({ kind: 'invalid_message' });
     }
   }

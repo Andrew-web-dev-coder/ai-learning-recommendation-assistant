@@ -62,7 +62,7 @@ export function createAssistant(provider: LlmProvider | 'assistant_disabled' | '
         Object.keys(body).some(key => !['message', 'scenario', 'topic_id'].includes(key))) return invalid;
     const { message, scenario = 'hint', topic_id: id } = body as Record<string, unknown>;
     if (!validText(message, 2000) ||
-        (scenario !== 'hint' && scenario !== 'next' && scenario !== 'mistake') ||
+        (scenario !== 'hint' && scenario !== 'next' && scenario !== 'mistake' && scenario !== 'concept') ||
         (scenario !== 'hint' && id === undefined) ||
         (id !== undefined && (typeof id !== 'string' || !/^[1-9]\d{0,18}$/.test(id) ||
           BigInt(id) > 9223372036854775807n || !learnerId || !read))) return invalid;
