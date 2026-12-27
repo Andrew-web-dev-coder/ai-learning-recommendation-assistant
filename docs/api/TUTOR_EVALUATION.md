@@ -307,3 +307,24 @@ remains a separate known risk. The complete contract rerun passed. Earlier fixed
 11 successes when arrivals spanned 590 ms and failed overlap assertions at 601 and 338 ms for ten users.
 The final mock synchronizes actual provider calls and tests all ten simultaneously inside the existing deadline.
 No production behavior, timeout or threshold changed. The evidence JSON contains only the passing measured run.
+
+## AND-35 F3 concept scenario verification
+
+The F3 remediation adds `concept` as a third distinct model prompt template alongside `hint` and `mistake`. The deterministic `next` scenario remains unchanged and is not counted as an LLM prompt.
+
+Local offline verification on 26 December 2026:
+
+| Course | Synthetic learner question | Browser verification |
+|---|---|---|
+| Python | Why are strings and integers different? | Desktop and mobile passed |
+| Lithuanian | Why do Lithuanian nouns change their endings? | Desktop and mobile passed |
+
+The [browser tests](../../tests/e2e/tutor.e2e.mjs) verify scenario selection, scoped request construction, advisory response presentation and conversation reset using mocked responses.
+
+The [service tests](../../server/assistant-service.test.ts) verify three distinct serialized model instructions and scenario-specific evidence projection. The [security tests](../../server/assistant-security.test.ts) include concept in unsafe and invisible-only message rejection checks.
+
+The [HTTP contract tests](../../tests/api.contract.mjs) passed for Python and Lithuanian on 27 December 2026. Each uses two synthetic learners on the same topic. The mock sees a single incorrect flag for the learner with an attempt and an empty list for the other. The existing recommendation stays separate, and the assessment snapshot is unchanged.
+
+These checks supplement the existing D01–D16 evidence without modifying the historical dialogue results or performance measurements. No additional live provider calls were made. Educational quality, live latency, provider billing and hosted performance remain unverified. The browser mocks do not independently verify HTTP delivery of the new concept scenario.
+
+See [F3 remediation evidence](REVIEW.md#and-35-f3-concept-remediation-evidence) for the local regression results.

@@ -853,6 +853,72 @@ for (const [prefix, course, title] of [
   });
 }
 
+for (const [prefix, course] of [
+  ['python', 'PYTHON'],
+  ['lithuanian', 'LITHUANIAN'],
+]) {
+  test(course + ' concept scenario uses scoped evidence without changing assessment', async (t) => {
+    const { db, first, second, ask, submit, snapshot } = await tutorFixture(t)
+
+    const attempt = await submit(prefix)
+    const {
+      rows: [topic],
+    } = await db.query(
+      `
+      SELECT t.topic_id, t.title
+      FROM attempts a
+      JOIN exercises e USING (exercise_id)
+      JOIN topics t USING (topic_id)
+      WHERE a.attempt_id = $1`,
+      [attempt.attempt_id],
+    )
+
+    const before = await snapshot()
+
+    const result = await ask(first, topic.topic_id, 'concept', 'inspect fixture')
+
+    assert.deepEqual(JSON.parse(result.text), {
+      calls: 1,
+      input: JSON.stringify({
+        message: 'inspect fixture',
+        progress: {
+          course,
+          topic: topic.title,
+          recentResults: [false],
+        },
+      }),
+    })
+
+    assert.deepEqual(result.usage, {
+      input_tokens: 2,
+      output_tokens: 1,
+      total_tokens: 3,
+    })
+
+    assert.deepEqual(result.recommendation, {
+      topic_id: attempt.recommendation.topic_id,
+      title: attempt.recommendation.topic_title,
+    })
+
+    const isolated = await ask(second, topic.topic_id, 'concept', 'inspect fixture')
+
+    assert.deepEqual(JSON.parse(isolated.text), {
+      calls: 2,
+      input: JSON.stringify({
+        message: 'inspect fixture',
+        progress: {
+          course,
+          topic: topic.title,
+          recentResults: [],
+        },
+      }),
+    })
+
+    assert.equal(isolated.recommendation, null)
+    assert.deepEqual(await snapshot(), before)
+  })
+}
+
 test('Assistant orders five results by timestamp and ID and drops older mistakes', async t => {
   const { db, first, ask, submit, snapshot } = await tutorFixture(t);
   const ids = [];

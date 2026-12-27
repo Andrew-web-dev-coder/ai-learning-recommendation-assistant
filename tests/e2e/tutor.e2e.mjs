@@ -406,3 +406,83 @@ for (const [course, title] of [['PYTHON', 'Type Conversion'], ['LITHUANIAN', 'Ac
     await expect(target).toHaveCount(0);
   });
 }
+
+
+for (const [course, message, reply] of [
+  [
+    'PYTHON',
+    'Why are strings and integers different?',
+    'A string represents text, while an integer represents a whole number.',
+  ],
+  [
+    'LITHUANIAN',
+    'Why do Lithuanian nouns change their endings?',
+    'Noun endings indicate grammatical case and the role of a noun in a sentence.',
+  ],
+]) {
+  test(course + ' concept scenario sends scoped AI guidance and clears on reset', async ({ app, page }) => {
+    await open(page, app.tracks[course]);
+
+    const topic = page.getByRole('combobox', {
+      name: 'Topic',
+      exact: true,
+    });
+    const topicId = await topic.inputValue();
+    expect(topicId).toMatch(/^[1-9]\d*$/);
+
+    let calls = 0;
+
+    await page.route('**/api/assistant', async route => {
+      if (route.request().method() !== 'POST') return route.continue();
+
+      calls++;
+
+      expect(route.request().postDataJSON()).toEqual({
+        message,
+        scenario: 'concept',
+        topic_id: topicId,
+      });
+
+      await route.fulfill({
+        json: {
+          text: reply,
+          usage: null,
+          recommendation: null,
+        },
+      });
+    });
+
+    const scenario = page.getByLabel('What do you need?');
+
+    await expect(
+      scenario.locator('option[value="concept"]')
+    ).toHaveText('Explain a concept');
+
+    await scenario.selectOption('concept');
+    await expect(scenario).toHaveValue('concept');
+
+    await question(page).fill(message);
+    await submit(page).click();
+
+    const log = page.getByRole('log');
+
+    await expect(log).toContainText(message);
+    await expect(log).toContainText(reply);
+    await expect(log).toContainText('You · concept');
+    await expect(log).toContainText('Assistant · AI guidance');
+    await expect(log).not.toContainText('recorded result');
+
+    await expect(page.getByRole('status')).toContainText(
+      'No current recommendation.'
+    );
+
+    await expect(question(page)).toHaveValue('');
+    expect(calls).toBe(1);
+
+    await reset(page).click();
+
+    await expect(log).toBeEmpty();
+    await expect(question(page)).toHaveValue('');
+    await expect(question(page)).toBeFocused();
+  });
+}
